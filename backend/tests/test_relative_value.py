@@ -340,6 +340,22 @@ def test_live_run_quotes_the_plain_levels(live):
 
 
 @pytest.mark.integration
+def test_live_run_spread_is_what_the_value_z_ranks(live):
+    for v in live["views"]:
+        val, sp = v["signals"]["value"], v["spread"]
+        if val is None:
+            assert sp is None                     # commodities, gold: no valuation measure
+            continue
+        # The breakeven is shown as quoted; the value z is of its negative.
+        sign = -1 if v["id"] == "tips_vs_nominal" else 1
+        assert sp["value"] == pytest.approx(sign * val["raw"]) and sp["label"] and sp["note"]
+    # The regional spreads are the two CAPEs beside them, as earnings yields.
+    eu = next(v for v in live["views"] if v["id"] == "eu_vs_us_eq")
+    cape = {x["leg"]: x["value"] for x in eu["levels"]}
+    assert eu["spread"]["value"] == pytest.approx(1 / cape["long"] - 1 / cape["short"], abs=5e-4)
+
+
+@pytest.mark.integration
 def test_live_run_stays_inside_the_te_budget(live):
     s = live["sizing"]
     assert s["te_total"] <= s["te_budget"] + 1e-12
