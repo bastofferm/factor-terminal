@@ -56,6 +56,20 @@ def test_distribution_counts_every_month_and_ranks_like_describe_last():
     assert d["mean"] == pytest.approx(x.mean())
 
 
+def test_distribution_marks_the_central_95_percent():
+    x = _monthly(np.arange(1.0, 1001.0))
+    d = rv.distribution(x)
+    # 2.5% of the months below p025 and 2.5% above p975, by the history's own
+    # quantiles rather than a normal band.
+    assert (x < d["p025"]).mean() == pytest.approx(0.025, abs=0.001)
+    assert (x > d["p975"]).mean() == pytest.approx(0.025, abs=0.001)
+    skewed = _monthly(np.r_[np.zeros(950), np.linspace(5, 50, 50)])
+    s = rv.distribution(skewed)
+    assert s["p025"] == 0.0 and s["p975"] == pytest.approx(np.quantile(skewed, 0.975))
+    # A normal band would put the upper cutoff far from where the tail really is.
+    assert abs(s["p975"] - (skewed.mean() + 1.96 * skewed.std())) > 5
+
+
 def test_distribution_stretches_to_a_value_outside_its_history():
     x = _monthly(np.arange(1.0, 101.0))
     d = rv.distribution(x, current=250.0, bins=10)
@@ -294,6 +308,7 @@ def test_live_run_histograms_agree_with_the_signals(live):
                 continue
             d = s["dist"]
             assert sum(d["counts"]) == d["n"] and d["lo"] <= d["current"] <= d["hi"]
+            assert d["lo"] <= d["p025"] <= d["p975"] <= d["hi"]
             assert s["pct"] == d["pct"]
             if k in ("value", "carry"):
                 assert d["current"] == s["raw"]
@@ -302,6 +317,26 @@ def test_live_run_histograms_agree_with_the_signals(live):
         if v["score"] is not None:
             assert h["score"] == pytest.approx(v["score"])
             assert sum(w * h[k] for k, w in v["weights_used"].items()) == pytest.approx(v["score"])
+
+
+@pytest.mark.integration
+def test_live_run_quotes_the_plain_levels(live):
+    lv = {v["id"]: v["levels"] for v in live["views"]}
+    first = {vid: {x["leg"]: x for x in reversed(items)} for vid, items in lv.items()}
+    # Equities lead with a P/E multiple, bonds and credit with a yield.
+    assert first["us_eq_vs_tips"]["long"]["label"] == "CAPE" and 10 < first["us_eq_vs_tips"]["long"]["value"] < 80
+    assert first["us_eq_vs_tips"]["short"]["label"] == "real yield"
+    for vid in ("eu_vs_us_eq", "jp_vs_us_eq"):
+        assert first[vid]["long"]["label"] == first[vid]["short"]["label"] == "CAPE"
+    hy, ig = first["hy_vs_ig"]["long"], first["hy_vs_ig"]["short"]
+    assert hy["label"] == ig["label"] == "yield" and hy["value"] > ig["value"] > 0
+    assert first["duration"]["short"]["label"] == "cash"
+    # The TIPS real yield and the breakeven add up to about the nominal 10y.
+    t = {x["label"]: x["value"] for x in lv["tips_vs_nominal"]}
+    assert t["real yield"] + t["breakeven"] == pytest.approx(t["10y yield"], abs=0.003)
+    for items in lv.values():
+        for x in items:
+            assert x["unit"] in ("x", "pct", "bp") and x["source"] and np.isfinite(x["value"])
 
 
 @pytest.mark.integration

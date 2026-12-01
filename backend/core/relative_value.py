@@ -116,8 +116,14 @@ def distribution(x: pd.Series, current: float | None = None, bins: int = 24) -> 
     if not hi > lo:
         return None
     counts, _ = np.histogram(s.to_numpy(), bins=bins, range=(lo, hi))
+    # The central 95%: 2.5% of the months lie below p025 and 2.5% above p975, so
+    # a value outside them is one the history has rarely seen. Quantiles rather
+    # than mean +- 1.96 sd: these histories are skewed and fat-tailed, and the
+    # normal band would put the cutoffs where no month has been.
+    p025, p975 = (float(q) for q in np.quantile(s.to_numpy(), [0.025, 0.975]))
     return {"lo": lo, "hi": hi, "counts": [int(c) for c in counts], "current": cur,
             "pct": float((s <= cur).mean()), "mean": float(s.mean()), "n": int(s.size),
+            "p025": p025, "p975": p975,
             "from": s.index[0].date().isoformat(), "to": s.index[-1].date().isoformat()}
 
 
