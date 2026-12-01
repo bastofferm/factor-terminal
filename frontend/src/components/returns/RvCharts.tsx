@@ -55,11 +55,29 @@ export function SignalHistogram({
   const tagX = Math.min(W - padX - 22, Math.max(padX + 22, cx));
   const meanX = x(dist.mean);
   const showMean = meanX - padX > 44 && W - padX - meanX > 44;
+  // The outer 2.5% of months on each side, tinted, with a dashed cutoff: a dot
+  // in the tint is a level the history has rarely seen.
+  const has95 = dist.p025 !== undefined && dist.p975 !== undefined;
+  const x025 = has95 ? x(dist.p025!) : padX;
+  const x975 = has95 ? x(dist.p975!) : W - padX;
 
   return (
     <svg viewBox={`0 0 ${W} ${H}`} width="100%" className="mt-1 block overflow-visible" role="img"
          aria-label={`${label}: histogram of ${dist.n} months from ${dist.from}; today ${fmt(dist.current)}, `
-           + `the ${pctLabel} percentile`}>
+           + `the ${pctLabel} percentile`
+           + (has95 ? `; 95% of months between ${fmt(dist.p025!)} and ${fmt(dist.p975!)}` : "")}>
+      {has95 && (
+        <g>
+          <rect x={padX} y={top - 3} width={Math.max(0, x025 - padX)} height={base - top + 3}
+                fill={RED} opacity={0.08} />
+          <rect x={x975} y={top - 3} width={Math.max(0, W - padX - x975)} height={base - top + 3}
+                fill={RED} opacity={0.08} />
+          {[x025, x975].map((xx, i) => (
+            <line key={i} x1={xx} x2={xx} y1={top - 3} y2={base} stroke={RED} strokeWidth={0.8}
+                  strokeDasharray="2 1.5" opacity={0.55} />
+          ))}
+        </g>
+      )}
       {dist.counts.map((c, i) => {
         const h = (c / max) * (base - top);
         return c > 0 && (
@@ -85,6 +103,22 @@ export function SignalHistogram({
         {showMean && <text x={meanX} y={H - 1} textAnchor="middle">mean {fmt(dist.mean)}</text>}
       </g>
     </svg>
+  );
+}
+
+/** Where today sits against the central 95%, in words: the line under a
+ *  histogram that says at a glance whether the level is extreme. */
+export function RangeNote({ dist, fmt }: { dist: RvDist; fmt: (v: number) => string }) {
+  if (dist.p025 === undefined || dist.p975 === undefined) return null;
+  const below = dist.current < dist.p025;
+  const above = dist.current > dist.p975;
+  return (
+    <div className={below || above ? "font-medium text-fail" : "text-muted"}>
+      95% of months {fmt(dist.p025)} to {fmt(dist.p975)}:{" "}
+      {below ? "today is below it, in the lowest 2.5% - extreme"
+        : above ? "today is above it, in the highest 2.5% - extreme"
+        : "today is inside it"}
+    </div>
   );
 }
 

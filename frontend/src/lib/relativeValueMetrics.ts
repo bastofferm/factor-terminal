@@ -72,6 +72,21 @@ export const RV_METRICS: Record<string, Metric> = {
         + "underweight (editable). The sparkline is the score month by month over three years, "
         + "each month using only what was known then.",
   },
+  level: {
+    title: "Level now",
+    what: "The plain number behind each leg, the one a reader would quote: a P/E for equities, "
+        + "a yield for bonds and credit, the cash rate against cash. Long leg left of the slash, "
+        + "short leg right, as in the Legs column.",
+    how: "US equities: Shiller's CAPE (the trailing P/E and the TIPS real yield are in the "
+       + "row's detail). Europe and Japan against the US: Barclays' CAPE on both sides, the "
+       + "series the value signal uses. EM: trailing distribution yields - there is no "
+       + "emerging-market P/E in the database. High yield and investment grade: the Treasury "
+       + "yield at about the index duration plus the ICE BofA OAS. TIPS: the 10-year real "
+       + "yield; IEF: the Treasury curve at 8.5 years; cash: fed funds.",
+    read: "The z-scores say how unusual these levels are against each pair's history; the "
+        + "levels say what they are. No forward earnings are in the database, so no forward "
+        + "P/E. Hover a cell for each number's source and date.",
+  },
   history: {
     title: "The score over the last 36 months",
     what: "The composite score at each of the last 36 month-ends, recomputed as it would have "

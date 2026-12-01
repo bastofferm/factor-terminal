@@ -14,9 +14,10 @@
 import { Fragment, useState } from "react";
 import { InfoTip } from "@/components/InfoTip";
 import { Panel } from "@/components/Chart";
-import { ScoreHistory, SignalHistogram } from "@/components/returns/RvCharts";
+import { RangeNote, ScoreHistory, SignalHistogram } from "@/components/returns/RvCharts";
 import {
-  RelativeValueRun, RvClassRow, RvCreditLeg, RvRegime, RvSignal, RvSignalKey, RvSummary, RvView, pct,
+  RelativeValueRun, RvClassRow, RvCreditLeg, RvLevel, RvRegime, RvSignal, RvSignalKey, RvSummary, RvView,
+  pct,
 } from "@/lib/api";
 import { RV_METRICS as M } from "@/lib/relativeValueMetrics";
 import { signedPct } from "@/components/returns/shared";
@@ -75,13 +76,38 @@ function nominalWeights(run: RelativeValueRun): Record<RvSignalKey, number> {
 
 const share = (w: number) => `${Math.round(w * 100)}%`;
 
+/** A level in its unit: a multiple to one decimal, a rate to two, a spread in bp. */
+function levelValue(x: RvLevel): string {
+  if (x.unit === "x") return x.value.toFixed(1);
+  if (x.unit === "bp") return `${Math.round(x.value * 1e4)} bp`;
+  return pct(x.value, 2);
+}
+
+/** The scorecard cell: each leg's first level, long / short, as the Legs column
+ *  reads. One label when both legs share it ("CAPE 22.3 / 39.4"). */
+function levelCell(levels: RvLevel[] | undefined): string {
+  if (!levels?.length) return "—";
+  const l = levels.find((x) => x.leg === "long");
+  const s = levels.find((x) => x.leg === "short");
+  if (l && s && l.label === s.label) return `${l.label} ${levelValue(l)} / ${levelValue(s)}`;
+  const side = (x: RvLevel | undefined) => (x ? `${x.label} ${levelValue(x)}` : "—");
+  return `${side(l)} / ${side(s)}`;
+}
+
+/** Every level of a view, with what it is and where it is from. */
+function levelLine(x: RvLevel, withSource = true): string {
+  const who = x.fund ? `${x.fund} ` : "";
+  const src = withSource ? ` - ${x.source}${x.as_of ? `, ${x.as_of}` : ""}${x.note ? `; ${x.note}` : ""}` : "";
+  return `${who}${x.label} ${levelValue(x)}${src}`;
+}
+
 // ---------------------------------------------------------------------------
 // scorecard
 // ---------------------------------------------------------------------------
 
 export function Scorecard({ run, reads }: { run: RelativeValueRun; reads: Record<string, string> }) {
   const [open, setOpen] = useState<string | null>(null);
-  const cols = 15;
+  const cols = 16;
   const nominal = nominalWeights(run);
   const neutral = Number(run.assumptions.neutral ?? 0.25);
   const strong = Number(run.assumptions.strong ?? 0.75);
@@ -102,6 +128,8 @@ export function Scorecard({ run, reads }: { run: RelativeValueRun; reads: Record
             <tr>
               <th className="th">View</th>
               <th className="th">Legs</th>
+              <th className="th">Level<InfoTip metric={M.level} />
+                <div className="font-mono font-normal normal-case tracking-normal text-navy3">long / short</div></th>
               {SIGNALS.map(([k, label]) => (
                 <th key={k} className="th text-right">{label}<InfoTip metric={M[k]} />
                   <div className="font-mono font-normal normal-case tracking-normal text-navy3"
@@ -130,6 +158,9 @@ export function Scorecard({ run, reads }: { run: RelativeValueRun; reads: Record
                       <span className="mr-1 inline-block w-2 text-muted">{open === v.id ? "▾" : "▸"}</span>
                       {v.label}</td>
                     <td className="cell whitespace-nowrap text-muted">{legs(v)}</td>
+                    <td className="cell whitespace-nowrap text-navy"
+                        title={(v.levels ?? []).map((x) => levelLine(x)).join("\n") || undefined}>
+                      {levelCell(v.levels)}</td>
                     {SIGNALS.map(([k]) => {
                       const z = v.signals[k]?.z ?? null;
                       return <td key={k} className="cell text-right" style={zTint(z)}>{fz(z)}</td>;
@@ -181,6 +212,7 @@ function rawText(s: RvSignal): string {
 /** Histogram axis labels: a spread in percent, or a z. */
 const pctTick = (x: number) => `${x < 0 ? "−" : ""}${Math.abs(x * 100).toFixed(1)}%`;
 const zTick = (x: number) => fz(x, 1);
+const pctNote = (x: number) => `${x < 0 ? "−" : ""}${Math.abs(x * 100).toFixed(2)}%`;
 
 /** How the pair's macro z was put together from the two regime proxies. */
 function macroSum(s: RvSignal, macro: RelativeValueRun["macro"]): string {
@@ -200,6 +232,17 @@ function ViewDetail({ v, macro }: { v: RvView; macro: RelativeValueRun["macro"] 
       <div className="text-muted">{v.note}. Pair: {legs(v)}
         {v.short && <>, short leg at {v.weight_short.toFixed(2)}× for equal volatility</>}
         ; pair volatility {pct(v.pair_vol, 1)}, history from {v.pair_from ?? "—"}.</div>
+      {!!v.levels?.length && (
+        <div>
+          <span className="text-muted">Levels now: </span>
+          {v.levels.map((x, i) => (
+            <span key={i}>{i > 0 && <span className="text-muted"> · </span>}
+              <span className="font-mono text-navy">{levelLine(x, false)}</span>
+              <span className="text-muted"> ({x.source}{x.as_of ? `, ${x.as_of}` : ""}{x.note ? `; ${x.note}` : ""})</span>
+            </span>
+          ))}
+        </div>
+      )}
       {used.length > 0 && (
         <div className="font-mono">
           <span className="text-muted">Score = </span>
@@ -251,8 +294,9 @@ function ViewDetail({ v, macro }: { v: RvView; macro: RelativeValueRun["macro"] 
                     <>
                       <SignalHistogram dist={s.dist} fmt={s.unit === "pct" ? pctTick : zTick}
                                        pctLabel={ordinal(s.dist.pct)} label={`${v.label}, ${k}`} />
+                      <RangeNote dist={s.dist} fmt={s.unit === "pct" ? pctNote : (x) => fz(x)} />
                       <div className="text-muted">{s.dist.n} months, {s.dist.from} to {s.dist.to}
-                        {s.unit === "z" ? <>, of this {k} z</> : null}</div>
+                        {s.unit === "z" ? <>, of this {k} z</> : null}; shaded: the outer 2.5% each side</div>
                     </>
                   )}
                   {!s.dist && s.n ? <div className="text-muted">{s.n} months from {s.from}, to {s.as_of}</div> : null}

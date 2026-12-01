@@ -362,6 +362,97 @@ def _value(view: View, inp: Inputs) -> tuple[pd.Series | None, dict]:
 
 
 # ---------------------------------------------------------------------------
+# the plain numbers
+# ---------------------------------------------------------------------------
+
+def _item(leg: str, fund: str | None, label: str, value, as_of, unit: str, source: str,
+          note: str | None = None) -> dict | None:
+    if value is None or not np.isfinite(value):
+        return None
+    return {"leg": leg, "fund": fund, "label": label, "value": float(value), "unit": unit,
+            "as_of": as_of, "source": source, "note": note}
+
+
+def _curve_yield(inp: Inputs, maturity: float) -> tuple[float | None, str | None]:
+    """The Treasury yield at a maturity, off the latest month-end curve."""
+    curve = inp.us_curve.dropna(how="all")
+    if curve.empty:
+        return None, None
+    row = curve.iloc[-1].dropna()
+    if row.size < 4:
+        return None, None
+    return (float(rt.interpolate_yield(row.index.to_numpy(float), row.to_numpy(float), maturity)),
+            curve.index[-1].date().isoformat())
+
+
+def view_levels(view: View, inp: Inputs) -> list[dict]:
+    """The numbers a reader would quote for each leg - a P/E, a yield - beside the
+    z-scores built from them.
+
+    The first item per leg is the one the scorecard shows; the rest are in the
+    row's detail. Each says what it is and where it is from, because the sources
+    differ in ways that matter: Shiller's and Barclays' US CAPE are not the same
+    number, Shiller's earnings run months behind his prices, and a credit yield
+    here is the Treasury yield plus the OAS, not an index yield-to-worst.
+    """
+    out: list = []
+    sh = inp.shiller
+    cash, cash_on = _latest(inp.levels["dff"])
+    cash_item = lambda: _item("short", None, "cash", cash, cash_on, "pct", "fed funds (FRED DFF)")
+
+    def barclays_cape(leg, fund, country):
+        v, on = _latest(inp.cape[country])
+        return _item(leg, fund, "CAPE", v, on, "x", f"Barclays, {country}")
+
+    if view.id == "us_eq_vs_tips":
+        cape, cape_on = _latest(sh["cape"])
+        out.append(_item("long", "SPY", "CAPE", cape, cape_on, "x", "Shiller, S&P 500"))
+        p, e = sh["price"].dropna(), sh["earnings"].dropna()
+        if not p.empty and not e.empty:
+            out.append(_item("long", "SPY", "P/E", p.iloc[-1] / e.iloc[-1], p.index[-1].date().isoformat(),
+                             "x", "Shiller, S&P 500",
+                             f"trailing: price of {p.index[-1]:%b %Y} over 12-month earnings to "
+                             f"{e.index[-1]:%b %Y}; no forward earnings in the database"))
+        out.append(_item("short", "TIP", "real yield", *_latest(inp.levels["dfii10"]), "pct",
+                         "10y TIPS (FRED DFII10)"))
+    elif view.id in ("eu_vs_us_eq", "jp_vs_us_eq"):
+        region = "Europe" if view.id == "eu_vs_us_eq" else "Japan"
+        out += [barclays_cape("long", view.long, region), barclays_cape("short", "SPY", "USA")]
+    elif view.id == "em_vs_us_eq":
+        for leg, fund in (("long", "EEM"), ("short", "SPY")):
+            out.append(_item(leg, fund, "dist. yield", *_latest(_m(inp.income[fund])), "pct",
+                             "trailing 12-month distributions over price",
+                             "no emerging-market P/E in the database" if fund == "EEM" else None))
+        out.append(barclays_cape("short", "SPY", "USA"))
+    elif view.id == "hy_vs_ig":
+        for leg, fund, key, mat, name in (("long", "HYG", "hy_oas", 4.0, "high yield"),
+                                          ("short", "LQD", "ig_oas", 8.5, "investment grade")):
+            oas, on = _latest(inp.levels[key])
+            tsy, _ = _curve_yield(inp, mat)
+            y = tsy + oas if tsy is not None and oas is not None else None
+            out.append(_item(leg, fund, "yield", y, on, "pct", f"Treasury at {mat:g}y + ICE BofA {name} OAS",
+                             "the index spread over the curve, not a yield-to-worst"))
+            out.append(_item(leg, fund, "OAS", oas, on, "bp", f"ICE BofA {name} OAS (FRED)"))
+    elif view.id == "tips_vs_nominal":
+        out.append(_item("long", "TIP", "real yield", *_latest(inp.levels["dfii10"]), "pct",
+                         "10y TIPS (FRED DFII10)"))
+        out.append(_item("short", "IEF", "yield", *_curve_yield(inp, BOND_MATURITY["IEF"]), "pct",
+                         f"Treasury curve at {BOND_MATURITY['IEF']:g}y"))
+        out.append(_item("pair", None, "breakeven", *_latest(inp.levels["t10yie"]), "pct",
+                         "10y breakeven (FRED T10YIE)"))
+        out.append(_item("short", "IEF", "10y yield", *_latest(inp.levels["dgs10"]), "pct", "FRED DGS10"))
+    elif view.id == "duration":
+        out.append(_item("long", "IEF", "yield", *_curve_yield(inp, BOND_MATURITY["IEF"]), "pct",
+                         f"Treasury curve at {BOND_MATURITY['IEF']:g}y"))
+        out.append(cash_item())
+        out.append(_item("pair", None, "term premium", *_latest(inp.levels["acm_tp"]), "pct",
+                         "ACM 10y (New York Fed)"))
+    elif view.id in ("commodities", "gold"):
+        out.append(cash_item())
+    return [x for x in out if x is not None]
+
+
+# ---------------------------------------------------------------------------
 # one view
 # ---------------------------------------------------------------------------
 
@@ -710,6 +801,7 @@ def run(assumptions: Assumptions | dict | None = None,
     be_now, be_on = _latest(inp.levels["t10yie"])
     cpi3, cpi_on = _latest(_cpi_3m(inp.shiller))
     for v in views:
+        v["levels"] = view_levels(BY_ID[v["id"]], inp)
         if v["id"] == "us_eq_vs_tips":
             v["detail"] = us_detail
         elif v["id"] == "tips_vs_nominal":

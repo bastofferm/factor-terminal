@@ -814,6 +814,19 @@ export interface RvSignal {
 export interface RvDist {
   lo: number; hi: number; counts: number[];
   current: number; pct: number; mean: number; n: number; from: string; to: string;
+  /** The central 95% of the history: 2.5% of months below p025, 2.5% above p975.
+   *  Absent on runs stored before it was added. */
+  p025?: number; p975?: number;
+}
+
+/** A plain number behind a view - a P/E, a yield - for one leg or the pair. */
+export interface RvLevel {
+  leg: "long" | "short" | "pair";
+  fund: string | null;
+  label: string;
+  /** "x" a multiple, "pct" a decimal rate, "bp" a decimal spread shown in bp. */
+  value: number; unit: "x" | "pct" | "bp";
+  as_of: string | null; source: string; note: string | null;
 }
 
 export type RvSignalKey = "value" | "carry" | "trend" | "macro";
@@ -842,6 +855,8 @@ export interface RvView {
   tilt: number | null;
   te: number | null;
   detail?: Record<string, number | string | null>;
+  /** The first item per leg is the one the scorecard shows. */
+  levels?: RvLevel[];
 }
 
 export interface RvClassRow {
