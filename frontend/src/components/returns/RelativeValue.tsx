@@ -107,7 +107,7 @@ function levelLine(x: RvLevel, withSource = true): string {
 
 export function Scorecard({ run, reads }: { run: RelativeValueRun; reads: Record<string, string> }) {
   const [open, setOpen] = useState<string | null>(null);
-  const cols = 16;
+  const cols = 17;
   const nominal = nominalWeights(run);
   const neutral = Number(run.assumptions.neutral ?? 0.25);
   const strong = Number(run.assumptions.strong ?? 0.75);
@@ -130,6 +130,8 @@ export function Scorecard({ run, reads }: { run: RelativeValueRun; reads: Record
               <th className="th">Legs</th>
               <th className="th">Level<InfoTip metric={M.level} />
                 <div className="font-mono font-normal normal-case tracking-normal text-navy3">long / short</div></th>
+              <th className="th text-right">Spread<InfoTip metric={M.spread} />
+                <div className="font-mono font-normal normal-case tracking-normal text-navy3">value input</div></th>
               {SIGNALS.map(([k, label]) => (
                 <th key={k} className="th text-right">{label}<InfoTip metric={M[k]} />
                   <div className="font-mono font-normal normal-case tracking-normal text-navy3"
@@ -161,6 +163,9 @@ export function Scorecard({ run, reads }: { run: RelativeValueRun; reads: Record
                     <td className="cell whitespace-nowrap text-navy"
                         title={(v.levels ?? []).map((x) => levelLine(x)).join("\n") || undefined}>
                       {levelCell(v.levels)}</td>
+                    <td className="cell whitespace-nowrap text-right" title={v.spread?.note ?? undefined}>
+                      {v.spread ? <><span className="font-sans text-[10.5px] text-muted">{v.spread.label}</span>{" "}
+                        <span className="text-navy">{signedPct(v.spread.value, 2)}</span></> : "—"}</td>
                     {SIGNALS.map(([k]) => {
                       const z = v.signals[k]?.z ?? null;
                       return <td key={k} className="cell text-right" style={zTint(z)}>{fz(z)}</td>;
@@ -241,6 +246,13 @@ function ViewDetail({ v, macro }: { v: RvView; macro: RelativeValueRun["macro"] 
               <span className="text-muted"> ({x.source}{x.as_of ? `, ${x.as_of}` : ""}{x.note ? `; ${x.note}` : ""})</span>
             </span>
           ))}
+        </div>
+      )}
+      {v.spread && (
+        <div>
+          <span className="text-muted">Spread: </span>
+          <span className="font-mono text-navy">{v.spread.label} {signedPct(v.spread.value, 2)}</span>
+          {v.spread.note && <span className="text-muted"> - {v.spread.note}</span>}
         </div>
       )}
       {used.length > 0 && (

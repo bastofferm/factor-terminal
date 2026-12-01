@@ -857,6 +857,9 @@ export interface RvView {
   detail?: Record<string, number | string | null>;
   /** The first item per leg is the one the scorecard shows. */
   levels?: RvLevel[];
+  /** The spread the value z ranks, as quoted (decimal); null for a view with no
+   *  value signal, absent on runs stored before it was added. */
+  spread?: { label: string; value: number; note: string | null } | null;
 }
 
 export interface RvClassRow {

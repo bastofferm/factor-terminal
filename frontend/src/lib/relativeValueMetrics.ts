@@ -87,6 +87,20 @@ export const RV_METRICS: Record<string, Metric> = {
         + "levels say what they are. No forward earnings are in the database, so no forward "
         + "P/E. Hover a cell for each number's source and date.",
   },
+  spread: {
+    title: "Spread",
+    what: "The valuation spread between the two legs that the Value z-score ranks, quoted as "
+        + "a reader would: the row reads level, spread, z.",
+    how: "US equities vs TIPS: Shiller's excess CAPE yield. High yield vs investment grade: "
+       + "the HYG less LQD distribution-yield gap. Europe and Japan vs the US: the gap between "
+       + "the two CAPE earnings yields. EM vs US: the distribution-yield gap. TIPS vs nominals: "
+       + "the 10-year breakeven. Duration: the ACM term premium. Commodities and gold have no "
+       + "valuation measure.",
+    read: "Where the spread is not simply the gap between the two levels beside it, it is "
+        + "because the z needs decades of history and the obvious measure does not have them "
+        + "(TIPS start in 2003, the OAS on FRED in 2023); hover the cell for the plain gap. The "
+        + "breakeven is shown as quoted: a high one makes TIPS dear, so its z is negative.",
+  },
   history: {
     title: "The score over the last 36 months",
     what: "The composite score at each of the last 36 month-ends, recomputed as it would have "

@@ -452,6 +452,59 @@ def view_levels(view: View, inp: Inputs) -> list[dict]:
     return [x for x in out if x is not None]
 
 
+def view_spread(view: View, value: dict | None, levels: list[dict]) -> dict | None:
+    """The spread the value z ranks, named and quoted the way a reader would.
+
+    It is the value signal's raw input, so the scorecard reads level, spread, z
+    in a line. Where that input is not simply the gap between the two levels
+    beside it - the measure behind a z needs decades of history, and TIPS, the
+    OAS and forward-looking yields do not have them - the note says what the
+    plain gap is too. The breakeven is shown as quoted, positive; the value z is
+    of its negative, since a high breakeven makes inflation protection dear.
+    """
+    if not value or value.get("raw") is None:
+        return None
+    raw = float(value["raw"])
+    lv = {(x["leg"], x["label"]): x["value"] for x in levels}
+    pc = lambda x: f"{x * 100:+.2f}%"
+    if view.id == "us_eq_vs_tips":
+        cape, tips = lv.get(("long", "CAPE")), lv.get(("short", "real yield"))
+        alt = (f" Against the TIPS real yield in the Level column it is {pc(1 / cape - tips)}: TIPS "
+               f"start in 2003, too short for the z." if cape and tips is not None else "")
+        return {"label": "ECY", "value": raw,
+                "note": "Excess CAPE yield, Shiller: 1/CAPE less the real 10y rate (GS10 less "
+                        "trailing 10y CPI inflation), the measure the value z ranks since 1881." + alt}
+    if view.id == "hy_vs_ig":
+        hy, ig = lv.get(("long", "yield")), lv.get(("short", "yield"))
+        ho, io = lv.get(("long", "OAS")), lv.get(("short", "OAS"))
+        alt = (f" The yield gap in the Level column is {pc(hy - ig)}, the OAS gap "
+               f"{round((ho - io) * 1e4)} bp; the OAS history on FRED starts in May 2023, too short for "
+               f"the z." if None not in (hy, ig, ho, io) else "")
+        return {"label": "dist. yield gap", "value": raw,
+                "note": "HYG less LQD trailing 12-month distribution yields, the measure the value "
+                        "z ranks." + alt}
+    if view.id in ("eu_vs_us_eq", "jp_vs_us_eq"):
+        return {"label": "EY gap", "value": raw,
+                "note": "Earnings-yield gap: 1/CAPE of the long leg less 1/CAPE of the US, both "
+                        "Barclays - the two CAPEs in the Level column, as yields."}
+    if view.id == "em_vs_us_eq":
+        return {"label": "yield gap", "value": raw,
+                "note": "EEM less SPY trailing distribution yields: the gap of the two yields in the "
+                        "Level column."}
+    if view.id == "tips_vs_nominal":
+        return {"label": "breakeven", "value": -raw,
+                "note": "10y breakeven, the nominal less the real yield. The value z is of its "
+                        "negative: a high breakeven makes TIPS dear against nominals."}
+    if view.id == "duration":
+        y, c = lv.get(("long", "yield")), lv.get(("short", "cash"))
+        alt = (f" The 8.5y yield over cash in the Level column is {pc(y - c)}; that gap is the "
+               f"carry signal's, not the value signal's." if y is not None and c is not None else "")
+        return {"label": "term premium", "value": raw,
+                "note": "ACM 10y term premium: the yield in excess of the short rates expected over "
+                        "the bond's life, the measure the value z ranks." + alt}
+    return {"label": value.get("label") or "spread", "value": raw, "note": value.get("how")}
+
+
 # ---------------------------------------------------------------------------
 # one view
 # ---------------------------------------------------------------------------
@@ -802,6 +855,7 @@ def run(assumptions: Assumptions | dict | None = None,
     cpi3, cpi_on = _latest(_cpi_3m(inp.shiller))
     for v in views:
         v["levels"] = view_levels(BY_ID[v["id"]], inp)
+        v["spread"] = view_spread(BY_ID[v["id"]], v["signals"].get("value"), v["levels"])
         if v["id"] == "us_eq_vs_tips":
             v["detail"] = us_detail
         elif v["id"] == "tips_vs_nominal":
