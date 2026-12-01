@@ -224,6 +224,14 @@ def test_assumptions_round_trip_and_refuse_nonsense():
             prv.Assumptions.from_dict(bad)
 
 
+def test_stored_assumptions_are_read_by_todays_code():
+    # A run stored before regime_band existed, with a setting since removed.
+    old = {k: v for k, v in prv.Assumptions(w_value=0.4).as_dict().items() if k != "regime_band"}
+    a = prv.Assumptions.from_stored({**old, "retired_setting": 1.0})
+    assert a.w_value == 0.4 and a.regime_band == prv.Assumptions().regime_band
+    assert prv.Assumptions.from_stored(None) == prv.Assumptions()
+
+
 def test_every_view_names_funds_the_pipeline_reads():
     for v in prv.VIEWS:
         assert v.long in prv.FUNDS

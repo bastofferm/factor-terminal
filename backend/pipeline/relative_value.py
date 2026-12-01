@@ -160,6 +160,14 @@ class Assumptions:
             raise ValueError("regime_band cannot be negative")
         return a
 
+    @classmethod
+    def from_stored(cls, d: dict | None) -> "Assumptions":
+        """A stored run's assumptions, read by today's code: a setting the code no
+        longer has is dropped, one added since takes its default. from_dict refuses
+        unknown names, which is right for a request and wrong for history."""
+        known = {f.name for f in fields(cls)}
+        return cls.from_dict({k: v for k, v in (d or {}).items() if k in known})
+
     def as_dict(self) -> dict:
         return asdict(self)
 
@@ -739,12 +747,28 @@ def run(assumptions: Assumptions | dict | None = None,
     return result
 
 
+def latest_assumptions() -> Assumptions | None:
+    """The assumptions of the most recent stored run, or None before the first."""
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute("SELECT assumptions FROM relative_value_run ORDER BY created_at DESC LIMIT 1")
+        row = cur.fetchone()
+    if not row:
+        return None
+    stored = row[0] if isinstance(row[0], dict) else json.loads(row[0])
+    return Assumptions.from_stored(stored)
+
+
 def main() -> int:
     import argparse
     ap = argparse.ArgumentParser(description="Relative value and timing scores")
     ap.add_argument("--no-persist", action="store_true")
+    # The launcher re-scores when this code changes; with this flag the new run
+    # keeps whatever weights and thresholds the reader last ran with.
+    ap.add_argument("--keep-assumptions", action="store_true",
+                    help="score with the latest stored run's assumptions (defaults where it has none)")
     args = ap.parse_args()
-    r = run(progress=print, persist=not args.no_persist)
+    a = latest_assumptions() if args.keep_assumptions else None
+    r = run(a, progress=print, persist=not args.no_persist)
     m = r["macro"]
     print(f"\nData to {r['data_as_of']}; {(m['regime'] or {}).get('label', 'no regime')} "
           f"(growth z {m['growth']['z']}, inflation z {m['inflation']['z']})")

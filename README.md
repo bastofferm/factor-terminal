@@ -92,8 +92,13 @@ since its build, and the web dependencies are reinstalled if the lock file has
 changed. The same check covers what the code needs around it: Python packages
 are installed when `requirements.txt` has changed, and the migrations are applied
 when `sql/` has. A failed migration does not stop the launch; it is retried
-without the warehouse link (009/010), and in full on the next start. Only
-committed changes count; for live edits use the commands below.
+without the warehouse link (009/010), and in full on the next start. And when the
+relative-value scoring (`backend/core/relative_value.py`,
+`backend/pipeline/relative_value.py`) has changed, it re-scores once with the last
+run's assumptions, so the Relative Value page does not open on a run the old code
+wrote; that takes seconds. The DeepSeek summary of the new run is left to the
+page's button, since it is a paid call. Only committed changes count; for live
+edits use the commands below.
 
 Under the data age it prints a second line for the Return Forecasts' valuation
 files (Shiller, Barclays' CAPE). These are loaded by hand, so this line is the

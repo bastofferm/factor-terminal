@@ -33,6 +33,14 @@ rem that failed on import, and one that adds a migration (019) left a page whose
 rem tables did not exist. So requirements.txt and sql\ are tracked the same way -
 rem .venv\.requirements_from, .venv\.schema_from - and a change installs the
 rem packages or applies the migrations before anything starts.
+rem
+rem And for what the code stores. The Relative Value page opens on the latest
+rem stored run, and nothing in the nightly chain re-scores it, so a pulled change
+rem to the scoring opened on a run the old code had written - the histograms
+rem missing, the regime still in the old words. The scoring modules are tracked
+rem in .venv\.rv_scored_from, and a change re-scores once, with the last run's
+rem assumptions. That takes seconds, not the minutes a refresh does. The
+rem DeepSeek summary is not rewritten: it is a paid call, made from the page.
 rem ---------------------------------------------------------------------------
 
 cd /d "%~dp0"
@@ -49,6 +57,7 @@ set "WEB_MARK=frontend\.next\BUILT_FROM"
 set "DEPS_MARK=frontend\node_modules\.installed_from"
 set "REQ_MARK=.venv\.requirements_from"
 set "SQL_MARK=.venv\.schema_from"
+set "RV_MARK=.venv\.rv_scored_from"
 
 set "REFRESH=0"
 if /i "%~1"=="--refresh" set "REFRESH=1"
@@ -100,6 +109,9 @@ set "WEB_SRC="
 set "DEPS_SRC="
 set "REQ_SRC="
 set "SQL_SRC="
+set "RV_SRC="
+set "RV_CORE="
+set "RV_PIPE="
 where git >nul 2>&1
 if not errorlevel 1 (
     for /f "usebackq delims=" %%h in (`git rev-parse HEAD:backend 2^>nul`) do set "API_SRC=%%h"
@@ -107,7 +119,13 @@ if not errorlevel 1 (
     for /f "usebackq delims=" %%h in (`git rev-parse HEAD:frontend/package-lock.json 2^>nul`) do set "DEPS_SRC=%%h"
     for /f "usebackq delims=" %%h in (`git rev-parse HEAD:requirements.txt 2^>nul`) do set "REQ_SRC=%%h"
     for /f "usebackq delims=" %%h in (`git rev-parse HEAD:sql 2^>nul`) do set "SQL_SRC=%%h"
+    rem The two files that decide what a relative-value run contains: the
+    rem arithmetic and the views. Not the whole backend, or every API change
+    rem would re-score.
+    for /f "usebackq delims=" %%h in (`git rev-parse HEAD:backend/core/relative_value.py 2^>nul`) do set "RV_CORE=%%h"
+    for /f "usebackq delims=" %%h in (`git rev-parse HEAD:backend/pipeline/relative_value.py 2^>nul`) do set "RV_PIPE=%%h"
 )
+if defined RV_CORE if defined RV_PIPE set "RV_SRC=!RV_CORE!-!RV_PIPE!"
 
 rem --- python packages and the schema ---------------------------------------
 rem
@@ -176,6 +194,29 @@ if "!REFRESH!"=="1" (
         exit /b 1
     )
     echo.
+)
+
+rem --- stored results the code has changed under ----------------------------
+rem
+rem After the refresh, so a refreshed run scores the new data too. A failure does
+rem not stop the launch - the page still opens on the last stored run - and the
+rem marker is left unwritten, so the next start tries again.
+
+if defined RV_SRC (
+    set "HAVE="
+    if exist "%RV_MARK%" set /p HAVE=<"%RV_MARK%"
+    if not "!HAVE!"=="!RV_SRC!" (
+        echo   [^>] The relative-value scoring has changed - re-scoring with the last run's assumptions ...
+        "%PY%" -m backend.pipeline.relative_value --keep-assumptions >"%TEMP%\factor_terminal_rv.log" 2>&1
+        if errorlevel 1 (
+            echo   [*] Re-scoring failed; the page opens on the last stored run.
+            echo       Log: %TEMP%\factor_terminal_rv.log
+        ) else (
+            >"%RV_MARK%" echo !RV_SRC!
+            echo       Stored a new run. Its DeepSeek summary is written from the page, not here.
+        )
+        echo.
+    )
 )
 
 "%PY%" -m scripts.data_age
