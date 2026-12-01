@@ -72,6 +72,21 @@ export const RV_METRICS: Record<string, Metric> = {
         + "underweight (editable). The sparkline is the score month by month over three years, "
         + "each month using only what was known then.",
   },
+  history: {
+    title: "The score over the last 36 months",
+    what: "The composite score at each of the last 36 month-ends, recomputed as it would have "
+        + "read at the time. The dot at the right end is this month, the score in the Score column.",
+    how: "For every month-end the four signals are taken as they stood then: value and carry "
+       + "z-scored against only the months up to it (an expanding window), trend from the 12-1 "
+       + "month return to that month, macro from the growth and inflation proxies of that month. "
+       + "They are averaged at the run's weights, a missing signal's weight spread over the rest. "
+       + "No later data enters an earlier month, so the line is free of hindsight. Navy when this "
+       + "month's score is positive, copper when negative; the dashed hairline is zero.",
+    read: "It says whether today's score is a level the view has held for a while or a jump "
+        + "of the last month or two, which is what the no-trade band acts on. Rest the pointer on "
+        + "the line for the full chart: the neutral band and the full-stance thresholds, and "
+        + "each month's four signal z's.",
+  },
   change: {
     title: "One-month change and the no-trade band",
     what: "How far the score moved since the previous month-end, and whether that is enough "
@@ -111,12 +126,20 @@ export const RV_METRICS: Record<string, Metric> = {
         + "wide band (Ten-Year Forecasts).",
   },
   regime: {
-    title: "Macro regime",
-    what: "The growth × inflation quadrant the two momentum signals point to.",
-    how: "Growth z > 0 and inflation z ≤ 0: goldilocks; both > 0: reflation; growth ≤ 0 and "
-       + "inflation > 0: stagflation; both ≤ 0: recession.",
-    read: "A momentum reading of market proxies, not a nowcast of GDP and CPI. Near zero on "
-        + "both axes the quadrant is a coin toss.",
+    title: "Macro regime (momentum)",
+    what: "Which way growth and inflation momentum point, and the growth × inflation "
+        + "quadrant when both clearly point somewhere.",
+    how: "Growth: minus the three-month change in the Chicago Fed NFCI. Inflation: the "
+       + "three-month change in the 10-year breakeven. Each is z-scored against its own "
+       + "history. Inside ±band (0.5 by default, editable) an axis is steady; outside it "
+       + "growth is accelerating or slowing, inflation rising or falling. A quadrant is named "
+       + "only when both axes clear the band.",
+    read: "Directions, not levels. Growth slowing means financial conditions tightened faster "
+        + "than usual over three months, not that output is shrinking: in 2019 growth was "
+        + "positive while this proxy pointed down for six months, Treasuries rallied and no "
+        + "recession followed. So no quadrant is called recession or stagflation. In most "
+        + "months at least one axis is steady, which is what these proxies honestly say. The "
+        + "label is for reading only: the macro signal in the scores uses the z's themselves.",
   },
   credit: {
     title: "Credit after expected losses",

@@ -92,8 +92,13 @@ since its build, and the web dependencies are reinstalled if the lock file has
 changed. The same check covers what the code needs around it: Python packages
 are installed when `requirements.txt` has changed, and the migrations are applied
 when `sql/` has. A failed migration does not stop the launch; it is retried
-without the warehouse link (009/010), and in full on the next start. Only
-committed changes count; for live edits use the commands below.
+without the warehouse link (009/010), and in full on the next start. And when the
+relative-value scoring (`backend/core/relative_value.py`,
+`backend/pipeline/relative_value.py`) has changed, it re-scores once with the last
+run's assumptions, so the Relative Value page does not open on a run the old code
+wrote; that takes seconds. The DeepSeek summary of the new run is left to the
+page's button, since it is a paid call. Only committed changes count; for live
+edits use the commands below.
 
 Under the data age it prints a second line for the Return Forecasts' valuation
 files (Shiller, Barclays' CAPE). These are loaded by hand, so this line is the
@@ -458,7 +463,12 @@ z-scores clipped at ±3:
   window so every month's z uses only what was known then;
 - **carry**: what the volatility-neutral pair earns if prices hold;
 - **trend**: the 12-1 month return over its volatility;
-- **macro**: growth and inflation momentum, signed by the pair's regime.
+- **macro**: growth and inflation momentum, signed by the pair's regime. Growth
+  is the three-month change in financial conditions (NFCI), inflation the change
+  in the 10-year breakeven. The page labels them by direction - growth slowing or
+  accelerating, inflation rising or falling, steady inside ±0.5 - and names a
+  quadrant only when both clear that band. It never calls one a recession or
+  stagflation: momentum below normal is a slowdown, not a contraction.
 
 A view's score is their weighted average. The score sets a stance and a tilt
 inside a tracking-error budget, and a no-trade band holds views whose score barely

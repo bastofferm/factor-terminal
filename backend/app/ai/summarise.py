@@ -70,6 +70,13 @@ WHAT TO WRITE
 - classes: one or two sentences on the ten-year anchor - which classes offer the
   most and the least expected excess return per unit of risk.
 - timing: one or two sentences on the macro regime and on trend against value.
+  The regime is momentum in two market proxies - growth from the change in
+  financial conditions (Chicago Fed NFCI), inflation from the change in the
+  10-year breakeven - not a reading of output or prices. Describe it in DATA's
+  words: growth slowing, steady or accelerating; inflation falling, steady or
+  rising; or "no clear regime". Never call it a recession, stagflation,
+  reflation or goldilocks, and never read a direction into an axis DATA calls
+  steady.
 - risks: a JSON array of one to three strings, each a single sentence: what would
   change the picture.
 - caveats: a JSON array of one to three strings, each a single sentence: the
@@ -117,6 +124,19 @@ def _ordinal(p) -> str | None:
     return f"{n}{suffix}"
 
 
+def _regime(r) -> dict:
+    """The regime as the model sees it: the label, each axis's direction, and the
+    band that separates a direction from a steady month. A run stored before the
+    labels became directional carries a bare quadrant name from the sign alone
+    ("stagflation"), the word the prompt forbids; it is left out, and the model
+    has the two z's without a label rather than a label the run cannot back."""
+    if isinstance(r, dict):
+        return {"regime": r.get("label"), "growth_momentum": r.get("growth"),
+                "inflation_momentum": r.get("inflation"),
+                "steady_band": None if r.get("band") is None else f"±{r['band']:.2f}"}
+    return {}
+
+
 def payload(run: dict) -> dict:
     """What the model is shown: the run's figures, formatted as the page prints
     them, licensed levels left out."""
@@ -161,7 +181,7 @@ def payload(run: dict) -> dict:
     out = {
         "data_as_of": run.get("data_as_of"),
         "ten_year_anchor_run": (run.get("forecast_run") or {}).get("as_of"),
-        "macro": {"regime": macro.get("regime"),
+        "macro": {**_regime(macro.get("regime")),
                   "growth_z": _z((macro.get("growth") or {}).get("z")),
                   "inflation_z": _z((macro.get("inflation") or {}).get("z")),
                   "vix": None if vix.get("level") is None else f"{vix['level']:.1f}",

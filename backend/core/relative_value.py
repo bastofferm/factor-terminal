@@ -92,6 +92,35 @@ def describe_last(x: pd.Series, min_obs: int = MIN_HISTORY_MONTHS,
             "from": s.index[0].date().isoformat(), "as_of": s.index[-1].date().isoformat()}
 
 
+def distribution(x: pd.Series, current: float | None = None, bins: int = 24) -> dict | None:
+    """A series' history as an equal-width histogram, and where a value sits in it.
+
+    `current` defaults to the latest observation. Its percentile is the share of
+    the history at or below it, the same rank describe_last reports, so the dot
+    the page draws and the percentile it prints are one number. The bins span the
+    history's range and the current value both, so a value outside everything
+    seen before still lands on the chart, at its edge.
+
+    Equal-width rather than quantile bins: the point is to see the shape - a long
+    tail, two humps, a value out where few months have been - and quantile bins
+    flatten every history into the same rectangle.
+    """
+    s = pd.Series(x, dtype=float).dropna()
+    s = s[np.isfinite(s)]
+    if s.size < 2:
+        return None
+    cur = float(s.iloc[-1]) if current is None else float(current)
+    if not np.isfinite(cur):
+        return None
+    lo, hi = min(float(s.min()), cur), max(float(s.max()), cur)
+    if not hi > lo:
+        return None
+    counts, _ = np.histogram(s.to_numpy(), bins=bins, range=(lo, hi))
+    return {"lo": lo, "hi": hi, "counts": [int(c) for c in counts], "current": cur,
+            "pct": float((s <= cur).mean()), "mean": float(s.mean()), "n": int(s.size),
+            "from": s.index[0].date().isoformat(), "to": s.index[-1].date().isoformat()}
+
+
 # ---------------------------------------------------------------------------
 # trend
 # ---------------------------------------------------------------------------
@@ -186,13 +215,40 @@ def macro_signal(z_growth, z_inflation, s_growth: float, s_inflation: float,
     return float(np.clip(m, -clip, clip))
 
 
-def regime(z_growth: float | None, z_inflation: float | None) -> str | None:
-    """The growth x inflation quadrant the two momentum signals point to."""
+REGIME_BAND = 0.5
+
+
+def _direction(z: float, band: float, up: str, down: str) -> str:
+    return "steady" if abs(z) < band else up if z > 0 else down
+
+
+def regime(z_growth: float | None, z_inflation: float | None,
+           band: float = REGIME_BAND) -> dict | None:
+    """Which way growth and inflation momentum point, and the quadrant if both do.
+
+    Both inputs are momentum - a three-month change against its own history - so
+    the words are about direction: growth slowing or accelerating, inflation
+    rising or falling. The level words the quadrants usually carry (recession,
+    stagflation, reflation, goldilocks) are not used: momentum below normal is
+    a slowdown, which is not a contraction. In 2019 growth was positive while the
+    growth proxy pointed down for six months; Treasuries rallied, as a slowdown
+    predicts, and no recession followed.
+
+    A z inside +-band is "steady": a z of -0.14 is a month like most months, and
+    without the band its sign alone would name a quadrant. The quadrant is set
+    only when both axes clear the band; with one, the label names that axis alone,
+    with neither it says there is no clear regime.
+    """
     if z_growth is None or z_inflation is None:
         return None
-    if z_growth > 0:
-        return "reflation" if z_inflation > 0 else "goldilocks"
-    return "stagflation" if z_inflation > 0 else "recession"
+    if not (np.isfinite(z_growth) and np.isfinite(z_inflation)):
+        return None
+    g = _direction(z_growth, band, "accelerating", "slowing")
+    i = _direction(z_inflation, band, "rising", "falling")
+    clear = g != "steady" and i != "steady"
+    label = "no clear regime" if g == i == "steady" else f"growth {g}, inflation {i}"
+    return {"growth": g, "inflation": i, "quadrant": f"{g}_{i}" if clear else None,
+            "label": label, "band": float(band)}
 
 
 # ---------------------------------------------------------------------------

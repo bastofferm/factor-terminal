@@ -804,9 +804,23 @@ export interface RvSignal {
   ret?: number | null; vol?: number | null; above_sma?: boolean | null;
   /** macro: the pair's signs in the growth x inflation quadrants. */
   s_growth?: number; s_inflation?: number;
+  /** The history the signal is read against, as a histogram; absent on runs
+   *  stored before it was added. */
+  dist?: RvDist | null;
+}
+
+/** An equal-width histogram of a signal's history and where today sits in it.
+ *  value and carry: the raw spread in decimals; trend and macro: their z. */
+export interface RvDist {
+  lo: number; hi: number; counts: number[];
+  current: number; pct: number; mean: number; n: number; from: string; to: string;
 }
 
 export type RvSignalKey = "value" | "carry" | "trend" | "macro";
+
+/** One month-end of a view's score and the z's it averaged (the z's are absent
+ *  on runs stored before they were added). */
+export type RvHistoryPoint = { month: string; score: number } & Partial<Record<RvSignalKey, number | null>>;
 
 export interface RvView {
   id: string; label: string; long: string; short: string | null; hedge: string | null;
@@ -822,7 +836,7 @@ export interface RvView {
   weight_short: number;
   pair_vol: number | null;
   pair_from: string | null;
-  history: { month: string; score: number }[];
+  history: RvHistoryPoint[];
   anchor: { long_excess: number; short_excess: number | null; pair_excess: number;
             per_risk: number | null } | null;
   tilt: number | null;
@@ -861,6 +875,16 @@ export interface RvSummary {
 
 export interface RvMacroLeg { z: number | null; raw: number | null; as_of: string | null; how: string }
 
+/** Which way growth and inflation momentum point. An axis inside ±band is
+ *  "steady"; the quadrant is set only when both clear it. */
+export interface RvRegime {
+  growth: "accelerating" | "steady" | "slowing";
+  inflation: "rising" | "steady" | "falling";
+  quadrant: string | null;
+  label: string;
+  band: number;
+}
+
 export interface RelativeValueRun {
   run_id?: string;
   created_at?: string;
@@ -869,7 +893,10 @@ export interface RelativeValueRun {
   forecast_run: { run_id: string; as_of: string; created_at: string; cash: number } | null;
   assumptions: Record<string, any>;
   macro: {
-    growth: RvMacroLeg; inflation: RvMacroLeg; regime: string | null;
+    growth: RvMacroLeg; inflation: RvMacroLeg;
+    /** A string on runs stored before the labels became directional: the
+     *  quadrant by sign alone ("stagflation"), which the page no longer shows. */
+    regime: RvRegime | string | null;
     vix: { level: number; z: number; pct: number; as_of: string } | null;
   };
   views: RvView[];

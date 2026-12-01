@@ -76,9 +76,9 @@ class View:
     note: str = ""
 
 
-# The macro signs follow the growth x inflation quadrants: equities and credit
-# gain with growth, duration and gold with its absence, TIPS, commodities and
-# gold with inflation. The regional equity pairs carry no sign: no regime favours
+# The macro signs follow the growth x inflation quadrants, read as momentum:
+# equities and credit gain when growth accelerates, duration and gold when it
+# slows, TIPS, commodities and gold when inflation rises. The regional equity pairs carry no sign: no regime favours
 # Europe or Japan over the US reliably enough to state one.
 VIEWS: tuple[View, ...] = (
     View("us_eq_vs_tips", "US equities vs TIPS", "SPY", "TIP", s_growth=1.0, s_inflation=-1.0,
@@ -114,6 +114,9 @@ class Assumptions:
     w_macro: float = 0.25
     z_clip: float = 3.0
     min_history_months: int = 60
+    # Growth or inflation momentum inside +-regime_band is "steady"; a quadrant
+    # is named only when both clear it.
+    regime_band: float = rv.REGIME_BAND
     # |S| below neutral: neutral; above strong: a full over- or underweight.
     neutral: float = 0.25
     strong: float = 0.75
@@ -153,7 +156,17 @@ class Assumptions:
             raise ValueError("need 0 <= neutral <= strong")
         if a.min_history_months < 24:
             raise ValueError("min_history_months below 24 gives a z-score with little meaning")
+        if a.regime_band < 0:
+            raise ValueError("regime_band cannot be negative")
         return a
+
+    @classmethod
+    def from_stored(cls, d: dict | None) -> "Assumptions":
+        """A stored run's assumptions, read by today's code: a setting the code no
+        longer has is dropped, one added since takes its default. from_dict refuses
+        unknown names, which is right for a request and wrong for history."""
+        known = {f.name for f in fields(cls)}
+        return cls.from_dict({k: v for k, v in (d or {}).items() if k in known})
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -364,7 +377,10 @@ def build_view(view: View, inp: Inputs, a: Assumptions, macro_z: dict[str, pd.Se
     long_x = excess_daily(inp, view.long, view.hedge_long)
     short_x = excess_daily(inp, view.short) if view.short else None
     pair, w = rv.vol_neutral_pair(long_x, short_x)
-    tr = rv.trend(pair, clip=a.z_clip)
+    # Unclipped, so the trend's histogram shows where a +4 really sits; the score
+    # takes the clipped z like every other signal.
+    tr = rv.trend(pair, clip=None)
+    tr_z = tr["z"].clip(-a.z_clip, a.z_clip)
     w_m = w.resample("ME").last()
     pair_vol = float(pair.resample("ME").sum().std(ddof=1) * np.sqrt(12)) if pair.size > 60 else None
 
@@ -387,7 +403,7 @@ def build_view(view: View, inp: Inputs, a: Assumptions, macro_z: dict[str, pd.Se
     macro = rv.macro_signal(macro_z["growth"], macro_z["inflation"], view.s_growth, view.s_inflation,
                             a.z_clip)
 
-    cols = {"value": value_z, "carry": carry_z, "trend": tr["z"], "macro": macro}
+    cols = {"value": value_z, "carry": carry_z, "trend": tr_z, "macro": macro}
     frame = pd.concat({k: v for k, v in cols.items() if v is not None}, axis=1)
     frame = frame[frame.index <= month].ffill(limit=2)
     for k in rv.SIGNALS:
@@ -414,10 +430,17 @@ def build_view(view: View, inp: Inputs, a: Assumptions, macro_z: dict[str, pd.Se
         if d:
             out.update({"raw": d["value"], "mean": d["mean"], "pct": d["pct"], "n": d["n"],
                         "from": d["from"], "as_of": d["as_of"]})
+            # The same series describe_last ranked, so the histogram's dot and the
+            # percentile printed beside it agree.
+            out["dist"] = rv.distribution(x, d["value"])
         if meta:
             out.update({k: v for k, v in meta.items() if k != "how"})
         return out
 
+    # Trend and macro have no raw level to rank; their own z's history is the
+    # reference instead, which says whether today's reading is an unusual one.
+    trend_dist = rv.distribution(tr_in["z"])
+    macro_dist = rv.distribution(macro[macro.index <= month]) if macro is not None else None
     signals = {
         "value": _sig(now["value"], value_x, value_meta.get("how"), value_meta) if value_x is not None else None,
         "carry": _sig(now["carry"], carry_x, carry_how, {"unit": "pct"}) if carry_x is not None else None,
@@ -425,11 +448,17 @@ def build_view(view: View, inp: Inputs, a: Assumptions, macro_z: dict[str, pd.Se
             "z": now["trend"], "ret": tr_last["ret"], "vol": tr_last["vol"],
             "above_sma": None if pd.isna(tr_last["above_sma"]) else bool(tr_last["above_sma"]),
             "how": "12-1 month return of the volatility-neutral pair over its volatility",
-            "as_of": pair.index[-1].date().isoformat()},
+            "as_of": pair.index[-1].date().isoformat(),
+            "pct": trend_dist["pct"] if trend_dist else None, "dist": trend_dist, "unit": "z"},
         "macro": None if macro is None else {
             "z": now["macro"], "s_growth": view.s_growth, "s_inflation": view.s_inflation,
-            "how": "growth and inflation momentum, signed by the pair's regime exposure"},
+            "how": "growth and inflation momentum, signed by the pair's regime exposure",
+            "pct": macro_dist["pct"] if macro_dist else None, "dist": macro_dist, "unit": "z"},
     }
+
+    def _at(d, k):
+        x = frame.at[d, k] if d in frame.index else np.nan
+        return float(x) if np.isfinite(x) else None
     return {
         "id": view.id, "label": view.label, "long": view.long, "short": view.short,
         "hedge": view.hedge_long, "note": view.note,
@@ -438,7 +467,10 @@ def build_view(view: View, inp: Inputs, a: Assumptions, macro_z: dict[str, pd.Se
         "previous": prev, "change": band["change"], "act": band["act"],
         "weight_short": float(w.dropna().iloc[-1]) if view.short and w.notna().any() else 0.0,
         "pair_vol": pair_vol,
-        "history": [{"month": d.date().isoformat(), "score": float(v)} for d, v in hist.items()],
+        # Each month's score with the four z's it averaged, so the page can say
+        # which signal moved it.
+        "history": [{"month": d.date().isoformat(), "score": float(v),
+                     **{k: _at(d, k) for k in rv.SIGNALS}} for d, v in hist.items()],
         "pair_from": pair.index[0].date().isoformat() if pair.size else None,
     }
 
@@ -578,7 +610,7 @@ def macro_state(inp: Inputs, a: Assumptions) -> tuple[dict, dict[str, pd.Series]
                    "how": "minus the 3-month change in the Chicago Fed NFCI (first releases)"},
         "inflation": {"z": i_now, "raw": _latest(i_raw)[0], "as_of": i_on,
                       "how": "3-month change in the 10y breakeven (T10YIE)"},
-        "regime": rv.regime(g_now, i_now),
+        "regime": rv.regime(g_now, i_now, a.regime_band),
         "vix": None if vix_d is None else {"level": vix_d["value"], "z": vix_d["z"],
                                            "pct": vix_d["pct"], "as_of": vix_d["as_of"]},
     }
@@ -715,14 +747,30 @@ def run(assumptions: Assumptions | dict | None = None,
     return result
 
 
+def latest_assumptions() -> Assumptions | None:
+    """The assumptions of the most recent stored run, or None before the first."""
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute("SELECT assumptions FROM relative_value_run ORDER BY created_at DESC LIMIT 1")
+        row = cur.fetchone()
+    if not row:
+        return None
+    stored = row[0] if isinstance(row[0], dict) else json.loads(row[0])
+    return Assumptions.from_stored(stored)
+
+
 def main() -> int:
     import argparse
     ap = argparse.ArgumentParser(description="Relative value and timing scores")
     ap.add_argument("--no-persist", action="store_true")
+    # The launcher re-scores when this code changes; with this flag the new run
+    # keeps whatever weights and thresholds the reader last ran with.
+    ap.add_argument("--keep-assumptions", action="store_true",
+                    help="score with the latest stored run's assumptions (defaults where it has none)")
     args = ap.parse_args()
-    r = run(progress=print, persist=not args.no_persist)
+    a = latest_assumptions() if args.keep_assumptions else None
+    r = run(a, progress=print, persist=not args.no_persist)
     m = r["macro"]
-    print(f"\nData to {r['data_as_of']}; regime {m['regime']} "
+    print(f"\nData to {r['data_as_of']}; {(m['regime'] or {}).get('label', 'no regime')} "
           f"(growth z {m['growth']['z']}, inflation z {m['inflation']['z']})")
     print(f"{'view':34s} {'value':>6s} {'carry':>6s} {'trend':>6s} {'macro':>6s} {'score':>6s}  stance")
     for v in r["views"]:
