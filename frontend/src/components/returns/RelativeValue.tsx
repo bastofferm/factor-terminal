@@ -14,9 +14,9 @@
 import { Fragment, useState } from "react";
 import { InfoTip } from "@/components/InfoTip";
 import { Panel } from "@/components/Chart";
-import { Sparkline } from "@/components/Sparkline";
+import { ScoreHistory, SignalHistogram } from "@/components/returns/RvCharts";
 import {
-  RelativeValueRun, RvClassRow, RvCreditLeg, RvSignal, RvSignalKey, RvSummary, RvView, pct,
+  RelativeValueRun, RvClassRow, RvCreditLeg, RvRegime, RvSignal, RvSignalKey, RvSummary, RvView, pct,
 } from "@/lib/api";
 import { RV_METRICS as M } from "@/lib/relativeValueMetrics";
 import { signedPct } from "@/components/returns/shared";
@@ -63,6 +63,18 @@ function legs(v: RvView): string {
   return v.short ? `${long} / ${v.short}` : `${long} / cash`;
 }
 
+/** The run's signal weights as shares of their sum: what each signal is worth in
+ *  a view that has all four. A view missing some spreads their share over the
+ *  rest (v.weights_used). */
+function nominalWeights(run: RelativeValueRun): Record<RvSignalKey, number> {
+  const a = run.assumptions;
+  const w = { value: a.w_value ?? 0, carry: a.w_carry ?? 0, trend: a.w_trend ?? 0, macro: a.w_macro ?? 0 };
+  const total = w.value + w.carry + w.trend + w.macro || 1;
+  return { value: w.value / total, carry: w.carry / total, trend: w.trend / total, macro: w.macro / total };
+}
+
+const share = (w: number) => `${Math.round(w * 100)}%`;
+
 // ---------------------------------------------------------------------------
 // scorecard
 // ---------------------------------------------------------------------------
@@ -70,13 +82,19 @@ function legs(v: RvView): string {
 export function Scorecard({ run, reads }: { run: RelativeValueRun; reads: Record<string, string> }) {
   const [open, setOpen] = useState<string | null>(null);
   const cols = 15;
+  const nominal = nominalWeights(run);
+  const neutral = Number(run.assumptions.neutral ?? 0.25);
+  const strong = Number(run.assumptions.strong ?? 0.75);
   return (
     <Panel
       title="Scorecard: four signals per view, the score, and what it implies"
       caption={<>Every signal is a z-score against the pair&apos;s own history, clipped at ±3 and
         positive when it favours the long leg; navy favours the long leg, copper the short. The
-        score averages the signals a view has. Tilts are on the long leg, scaled into a{" "}
-        {pct(run.sizing.te_budget, 1)} tracking-error budget. Click a row for the inputs.</>}
+        score is the weighted average of the signals a view has, at the weight under each heading;
+        a view missing a signal spreads its weight over the rest. Tilts are on the long leg, scaled
+        into a {pct(run.sizing.te_budget, 1)} tracking-error budget. The 36-month line is the score
+        at each month-end as it stood then; rest the pointer on it for a readable chart. Click a row
+        for the inputs and where each signal sits in its own history.</>}
     >
       <div className="overflow-x-auto">
         <table className="w-full border-collapse">
@@ -85,7 +103,10 @@ export function Scorecard({ run, reads }: { run: RelativeValueRun; reads: Record
               <th className="th">View</th>
               <th className="th">Legs</th>
               {SIGNALS.map(([k, label]) => (
-                <th key={k} className="th text-right">{label}<InfoTip metric={M[k]} /></th>
+                <th key={k} className="th text-right">{label}<InfoTip metric={M[k]} />
+                  <div className="font-mono font-normal normal-case tracking-normal text-navy3"
+                       title={`${label} is ${share(nominal[k])} of the composite in a view with all four signals`}>
+                    w {share(nominal[k])}</div></th>
               ))}
               <th className="th text-right">Score<InfoTip metric={M.score} /></th>
               <th className="th text-right">Δ 1M<InfoTip metric={M.change} /></th>
@@ -95,12 +116,11 @@ export function Scorecard({ run, reads }: { run: RelativeValueRun; reads: Record
               <th className="th text-right">TE</th>
               <th className="th text-right">10y excess<InfoTip metric={M.anchor} /></th>
               <th className="th text-right">/ risk</th>
-              <th className="th">36 months</th>
+              <th className="th">36 months<InfoTip metric={M.history} /></th>
             </tr>
           </thead>
           <tbody>
             {run.views.map((v) => {
-              const last = v.history.length ? v.history[v.history.length - 1].score : 0;
               return (
                 <Fragment key={v.id}>
                   <tr onClick={() => setOpen(open === v.id ? null : v.id)}
@@ -125,9 +145,10 @@ export function Scorecard({ run, reads }: { run: RelativeValueRun; reads: Record
                     <td className="cell text-right">{signedPct(v.anchor?.pair_excess, 1)}</td>
                     <td className="cell text-right" style={zTint(v.anchor?.per_risk)}>
                       {fz(v.anchor?.per_risk)}</td>
-                    <td className="cell">
-                      <Sparkline values={v.history.map((h) => h.score)} width={64}
-                                 colour={last >= 0 ? "#2F4D73" : "#C2703D"} />
+                    <td className="cell py-0">
+                      <ScoreHistory history={v.history} label={v.label} longLeg={v.long}
+                                    shortLeg={v.short ?? "cash"} neutral={neutral} strong={strong}
+                                    fmt={(x) => fz(x)} />
                     </td>
                   </tr>
                   {reads[v.id] && (
@@ -139,7 +160,8 @@ export function Scorecard({ run, reads }: { run: RelativeValueRun; reads: Record
                   )}
                   {open === v.id && (
                     <tr className="bg-white">
-                      <td colSpan={cols} className="px-3 pb-3 pt-1"><ViewDetail v={v} /></td>
+                      <td colSpan={cols} className="px-3 pb-3 pt-1">
+                        <ViewDetail v={v} macro={run.macro} /></td>
                     </tr>
                   )}
                 </Fragment>
@@ -156,46 +178,99 @@ function rawText(s: RvSignal): string {
   return s.unit === "pct" ? pct(s.raw, 2) : fz(s.raw, 3);
 }
 
-function ViewDetail({ v }: { v: RvView }) {
+/** Histogram axis labels: a spread in percent, or a z. */
+const pctTick = (x: number) => `${x < 0 ? "−" : ""}${Math.abs(x * 100).toFixed(1)}%`;
+const zTick = (x: number) => fz(x, 1);
+
+/** How the pair's macro z was put together from the two regime proxies. */
+function macroSum(s: RvSignal, macro: RelativeValueRun["macro"]): string {
+  const terms: string[] = [];
+  if (s.s_growth) terms.push(`growth ${fz(macro.growth.z)} × ${fz(s.s_growth, 0)}`);
+  if (s.s_inflation) terms.push(`inflation ${fz(macro.inflation.z)} × ${fz(s.s_inflation, 0)}`);
+  const n = Math.abs(s.s_growth ?? 0) + Math.abs(s.s_inflation ?? 0);
+  return n > 1 ? `(${terms.join(" + ")}) / ${n}` : terms.join("");
+}
+
+function ViewDetail({ v, macro }: { v: RvView; macro: RelativeValueRun["macro"] }) {
   const d = v.detail ?? {};
+  const used = SIGNALS.filter(([k]) => v.weights_used[k] !== undefined && v.signals[k]?.z != null);
+  const spread = used.length > 0 && used.length < SIGNALS.length;
   return (
     <div className="space-y-2 text-[11px] leading-snug">
       <div className="text-muted">{v.note}. Pair: {legs(v)}
         {v.short && <>, short leg at {v.weight_short.toFixed(2)}× for equal volatility</>}
-        ; pair volatility {pct(v.pair_vol, 1)}, history from {v.pair_from ?? "—"}.
-        Weights used: {Object.entries(v.weights_used).map(([k, w]) => `${k} ${(w * 100).toFixed(0)}%`)
-          .join(", ") || "none"}.</div>
+        ; pair volatility {pct(v.pair_vol, 1)}, history from {v.pair_from ?? "—"}.</div>
+      {used.length > 0 && (
+        <div className="font-mono">
+          <span className="text-muted">Score = </span>
+          {used.map(([k], i) => (
+            <span key={k}>{i > 0 && " + "}{share(v.weights_used[k])} × {k} {fz(v.signals[k]!.z)}</span>
+          ))}
+          <span> = <b>{fz(v.score)}</b></span>
+          {spread && <span className="font-sans text-muted"> - the weights are spread over the {used.length}{" "}
+            signals this view has</span>}
+        </div>
+      )}
       <div className="grid gap-3 md:grid-cols-4">
         {SIGNALS.map(([k, label]) => {
           const s = v.signals[k];
+          const w = v.weights_used[k];
+          const scored = s?.z != null && w !== undefined;
           return (
             <div key={k} className="rounded border border-lineSoft bg-panel px-2.5 py-2">
-              <div className="label mb-0.5">{label} <span className="font-mono normal-case tracking-normal">
-                {fz(s?.z ?? null)}</span></div>
-              {!s ? <div className="text-muted">No {k} signal for this view.</div> : (
+              <div className="mb-0.5 flex items-baseline justify-between gap-2">
+                <div className="label">{label} <span className="font-mono normal-case tracking-normal">
+                  {fz(s?.z ?? null)}</span></div>
+                <div className="font-mono text-[10px] text-navy3"
+                     title={scored ? `${share(w)} of the composite: ${fz(w * s!.z!)} of the ${fz(v.score)} score`
+                       : "Not in this view's score"}>
+                  {scored ? <>w {share(w)} → <span className="text-navy">{fz(w * s!.z!)}</span></> : "w 0%"}
+                </div>
+              </div>
+              {!s ? <div className="text-muted">No {k} signal for this view; its weight goes to the
+                others.</div> : (
                 <>
                   {s.label && <div className="text-navy">{s.label}</div>}
                   {s.raw !== undefined && s.raw !== null && (
                     <div className="font-mono">now {rawText(s)} · mean {s.unit === "pct" ? pct(s.mean, 2)
                       : fz(s.mean, 3)} · {ordinal(s.pct)} percentile</div>
                   )}
-                  {s.n ? <div className="text-muted">{s.n} months from {s.from}, to {s.as_of}</div> : null}
                   {k === "trend" && (
                     <div className="font-mono">12-1M {signedPct(s.ret, 1)} · vol {pct(s.vol, 1)}
                       {s.above_sma !== null && s.above_sma !== undefined &&
                         <> · {s.above_sma ? "above" : "below"} 10M avg</>}</div>
                   )}
                   {k === "macro" && (
-                    <div className="font-mono">growth sign {fz(s.s_growth ?? 0, 0)}, inflation sign{" "}
-                      {fz(s.s_inflation ?? 0, 0)}</div>
+                    <div className="font-mono">{macroSum(s, macro)} = {fz(s.z)}</div>
                   )}
+                  {s.dist && s.unit === "z" && (
+                    <div className="font-mono">now {fz(s.dist.current)} · mean {fz(s.dist.mean)} ·{" "}
+                      {ordinal(s.dist.pct)} percentile</div>
+                  )}
+                  {s.dist && (
+                    <>
+                      <SignalHistogram dist={s.dist} fmt={s.unit === "pct" ? pctTick : zTick}
+                                       pctLabel={ordinal(s.dist.pct)} label={`${v.label}, ${k}`} />
+                      <div className="text-muted">{s.dist.n} months, {s.dist.from} to {s.dist.to}
+                        {s.unit === "z" ? <>, of this {k} z</> : null}</div>
+                    </>
+                  )}
+                  {!s.dist && s.n ? <div className="text-muted">{s.n} months from {s.from}, to {s.as_of}</div> : null}
                   {s.how && <div className="mt-0.5 text-muted">{s.how}</div>}
+                  {k === "macro" && (
+                    <div className="mt-0.5 text-muted">Growth here is {macro.growth.how}: financial
+                      conditions, not output. Inflation is the {macro.inflation.how}.</div>
+                  )}
                 </>
               )}
             </div>
           );
         })}
       </div>
+      {SIGNALS.some(([k]) => v.signals[k] && !v.signals[k]!.dist) && (
+        <div className="text-muted">This run was stored before the histograms were added; run the scores
+          again to see where each signal sits in its history.</div>
+      )}
       {v.id === "us_eq_vs_tips" && d.cape !== undefined && (
         <div className="font-mono text-muted">Shiller CAPE {Number(d.cape).toFixed(1)} ({d.cape_as_of}) ·
           TIPS real {pct(d.tips_real as number, 2)} · excess CAPE yield on TIPS{" "}
@@ -332,30 +407,69 @@ export function CreditPanel({ credit }: { credit: NonNullable<RelativeValueRun["
   );
 }
 
-const QUADRANTS: readonly (readonly [string, string, string])[] = [
-  ["stagflation", "Stagflation", "cash, TIPS, gold"],
-  ["reflation", "Reflation", "commodities, value"],
-  ["recession", "Recession", "government bonds"],
-  ["goldilocks", "Goldilocks", "equities, credit"],
+/** The four quadrants by direction, inflation rising on the top row and growth
+ *  accelerating in the right column, with what tends to do well in each. */
+const QUADRANTS: readonly (readonly [RvRegime["growth"], RvRegime["inflation"], string, string])[] = [
+  ["slowing", "rising", "Growth slowing, inflation rising", "cash, TIPS, gold"],
+  ["accelerating", "rising", "Growth accelerating, inflation rising", "commodities, value"],
+  ["slowing", "falling", "Growth slowing, inflation falling", "government bonds"],
+  ["accelerating", "falling", "Growth accelerating, inflation falling", "equities, credit"],
 ];
 
+/** The regime of a run, or null for one stored with the old sign-only names. */
+export function regimeOf(macro: RelativeValueRun["macro"]): RvRegime | null {
+  return macro.regime && typeof macro.regime === "object" ? macro.regime : null;
+}
+
+/** The regime as the metric card shows it: short, growth first. */
+export function regimeShort(r: RvRegime | null): string {
+  if (!r) return "—";
+  return r.quadrant === null && r.growth === "steady" && r.inflation === "steady"
+    ? "no clear regime" : `${r.growth} / ${r.inflation}`;
+}
+
 export function MacroPanel({ macro }: { macro: RelativeValueRun["macro"] }) {
+  const r = regimeOf(macro);
+  // A quadrant both axes point to is filled; with one axis clear, its row or
+  // column is outlined, since the other axis does not choose between the two.
+  const state = (g: string, i: string): "on" | "half" | "off" => {
+    if (!r) return "off";
+    if (r.quadrant === `${g}_${i}`) return "on";
+    if (r.quadrant === null && ((r.growth === "steady" && r.inflation === i)
+      || (r.inflation === "steady" && r.growth === g))) return "half";
+    return "off";
+  };
+  const band = r ? `±${r.band.toFixed(1)}` : "";
   return (
-    <Panel title="Macro regime" actions={<InfoTip metric={M.regime} />}
+    <Panel title="Macro regime: which way growth and inflation are moving" actions={<InfoTip metric={M.regime} />}
            caption={<>Growth {fz(macro.growth.z)}: {macro.growth.how}. Inflation {fz(macro.inflation.z)}:{" "}
-             {macro.inflation.how}.{macro.vix && <> VIX {macro.vix.level.toFixed(1)}, z {fz(macro.vix.z)},{" "}
+             {macro.inflation.how}. Both are momentum against their own history, not the level of
+             output or prices; inside {band || "the band"} an axis counts as steady.
+             {macro.vix && <> VIX {macro.vix.level.toFixed(1)}, z {fz(macro.vix.z)},{" "}
                {ordinal(macro.vix.pct)} percentile since 2000.</>}</>}>
+      <div className="mb-1.5 text-[12px] font-medium text-navy">
+        {r ? (r.quadrant === null && r.growth === "steady" && r.inflation === "steady"
+          ? <>No clear regime: growth {fz(macro.growth.z)} and inflation {fz(macro.inflation.z)} are both
+              inside {band}</>
+          : <>{r.label[0].toUpperCase() + r.label.slice(1)}</>)
+          : <span className="font-normal text-muted">This run was stored with the old sign-only quadrant
+              names; run the scores again for the directional reading.</span>}
+      </div>
       <div className="grid grid-cols-2 gap-1 text-[11px]">
-        {QUADRANTS.map(([k, name, what]) => (
-          <div key={k} className={"rounded border px-2 py-1.5 " + (macro.regime === k
-            ? "border-navy bg-navy text-white" : "border-lineSoft bg-white text-muted")}>
-            <div className="font-medium">{name}</div>
-            <div className={macro.regime === k ? "text-white/80" : ""}>{what}</div>
-          </div>
-        ))}
+        {QUADRANTS.map(([g, i, name, what]) => {
+          const s = state(g, i);
+          return (
+            <div key={`${g}_${i}`} className={"rounded border px-2 py-1.5 " + (s === "on"
+              ? "border-navy bg-navy text-white" : s === "half" ? "border-navy2 bg-navy/5 text-navy"
+              : "border-lineSoft bg-white text-muted")}>
+              <div className="font-medium">{name}</div>
+              <div className={s === "on" ? "text-white/80" : ""}>tends to favour {what}</div>
+            </div>
+          );
+        })}
       </div>
       <div className="mt-1 flex justify-between text-[10px] text-muted">
-        <span>↑ inflation, top row</span><span>growth →, right column</span>
+        <span>↑ inflation rising, top row</span><span>growth accelerating →, right column</span>
       </div>
     </Panel>
   );

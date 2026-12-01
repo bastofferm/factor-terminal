@@ -45,6 +45,25 @@ def test_describe_last():
     assert rv.describe_last(x.iloc[:30], min_obs=60) is None
 
 
+def test_distribution_counts_every_month_and_ranks_like_describe_last():
+    rng = np.random.default_rng(3)
+    x = _monthly(rng.normal(size=300))
+    d = rv.distribution(x, bins=20)
+    assert sum(d["counts"]) == 300 and len(d["counts"]) == 20
+    assert d["lo"] == x.min() and d["hi"] == x.max() and d["current"] == x.iloc[-1]
+    # The dot and the printed percentile are one number.
+    assert d["pct"] == rv.describe_last(x, min_obs=60)["pct"]
+    assert d["mean"] == pytest.approx(x.mean())
+
+
+def test_distribution_stretches_to_a_value_outside_its_history():
+    x = _monthly(np.arange(1.0, 101.0))
+    d = rv.distribution(x, current=250.0, bins=10)
+    assert d["hi"] == 250.0 and d["pct"] == 1.0 and sum(d["counts"]) == 100
+    assert rv.distribution(_monthly([1.0, 1.0, 1.0])) is None      # no spread, no shape
+    assert rv.distribution(_monthly([1.0])) is None
+
+
 # ---------------------------------------------------------------------------
 # trend
 # ---------------------------------------------------------------------------
@@ -105,12 +124,28 @@ def test_macro_signal_signs_and_averages():
     assert list(s) == [1.0, -3.0]
 
 
-def test_regime_quadrants():
-    assert rv.regime(1, -1) == "goldilocks"
-    assert rv.regime(1, 1) == "reflation"
-    assert rv.regime(-1, 1) == "stagflation"
-    assert rv.regime(-1, -1) == "recession"
-    assert rv.regime(None, 1) is None
+def test_regime_names_directions_not_levels():
+    r = rv.regime(-1, 1)
+    assert (r["growth"], r["inflation"], r["quadrant"]) == ("slowing", "rising", "slowing_rising")
+    assert r["label"] == "growth slowing, inflation rising"
+    assert rv.regime(1, -1)["quadrant"] == "accelerating_falling"
+    assert rv.regime(-1, -1)["quadrant"] == "slowing_falling"
+    assert rv.regime(1, 1)["quadrant"] == "accelerating_rising"
+    words = {w for z in ((1, 1), (1, -1), (-1, 1), (-1, -1)) for w in rv.regime(*z)["label"].split()}
+    assert not words & {"recession", "stagflation", "reflation", "goldilocks"}
+    assert rv.regime(None, 1) is None and rv.regime(float("nan"), 1) is None
+
+
+def test_regime_band_keeps_noise_out_of_the_quadrant():
+    # The run of 2026-10: growth -0.14, inflation +0.22. By sign alone that was
+    # "stagflation"; both are months like most months.
+    r = rv.regime(-0.14, 0.22)
+    assert r["quadrant"] is None and r["label"] == "no clear regime"
+    assert (r["growth"], r["inflation"]) == ("steady", "steady")
+    one = rv.regime(-0.14, 0.9)
+    assert one["quadrant"] is None and one["label"] == "growth steady, inflation rising"
+    assert rv.regime(-0.14, 0.22, band=0.1)["quadrant"] == "slowing_rising"
+    assert rv.regime(-0.5, 0.5)["quadrant"] == "slowing_rising"        # the band's edge counts
 
 
 def test_composite_renormalises_over_available_signals():
@@ -184,7 +219,7 @@ def test_assumptions_round_trip_and_refuse_nonsense():
     assert a.w_value == 0.5 and a.min_history_months == 48 and isinstance(a.min_history_months, int)
     assert prv.Assumptions.from_dict(a.as_dict()) == a
     for bad in ({"nonsense": 1}, {"w_trend": -1}, {"neutral": 1.0, "strong": 0.5},
-                {"min_history_months": 6}):
+                {"min_history_months": 6}, {"regime_band": -0.1}):
         with pytest.raises(ValueError):
             prv.Assumptions.from_dict(bad)
 
@@ -241,6 +276,24 @@ def test_live_run_scores_every_view(live):
         assert v["signals"]["trend"] is not None
         if v["score"] is not None:
             assert abs(sum(v["weights_used"].values()) - 1.0) < 1e-9
+
+
+@pytest.mark.integration
+def test_live_run_histograms_agree_with_the_signals(live):
+    for v in live["views"]:
+        for k, s in v["signals"].items():
+            if s is None or s.get("dist") is None:
+                continue
+            d = s["dist"]
+            assert sum(d["counts"]) == d["n"] and d["lo"] <= d["current"] <= d["hi"]
+            assert s["pct"] == d["pct"]
+            if k in ("value", "carry"):
+                assert d["current"] == s["raw"]
+        # The last month of the history is today's score, and its signals average to it.
+        h = v["history"][-1]
+        if v["score"] is not None:
+            assert h["score"] == pytest.approx(v["score"])
+            assert sum(w * h[k] for k, w in v["weights_used"].items()) == pytest.approx(v["score"])
 
 
 @pytest.mark.integration

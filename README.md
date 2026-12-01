@@ -458,7 +458,12 @@ z-scores clipped at ±3:
   window so every month's z uses only what was known then;
 - **carry**: what the volatility-neutral pair earns if prices hold;
 - **trend**: the 12-1 month return over its volatility;
-- **macro**: growth and inflation momentum, signed by the pair's regime.
+- **macro**: growth and inflation momentum, signed by the pair's regime. Growth
+  is the three-month change in financial conditions (NFCI), inflation the change
+  in the 10-year breakeven. The page labels them by direction - growth slowing or
+  accelerating, inflation rising or falling, steady inside ±0.5 - and names a
+  quadrant only when both clear that band. It never calls one a recession or
+  stagflation: momentum below normal is a slowdown, not a contraction.
 
 A view's score is their weighted average. The score sets a stance and a tilt
 inside a tracking-error budget, and a no-trade band holds views whose score barely

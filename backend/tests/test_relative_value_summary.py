@@ -35,7 +35,9 @@ def _run() -> dict:
     return {
         "run_id": "abc", "data_as_of": "2026-10-28",
         "forecast_run": {"run_id": "f1", "as_of": "2026-10-27"},
-        "macro": {"regime": "stagflation", "growth": {"z": -0.14}, "inflation": {"z": 0.22},
+        "macro": {"regime": {"growth": "steady", "inflation": "steady", "quadrant": None,
+                             "label": "no clear regime", "band": 0.5},
+                  "growth": {"z": -0.14}, "inflation": {"z": 0.22},
                   "vix": {"level": 17.31, "z": -0.41}},
         "views": [view("hy_vs_ig", "US high yield vs investment grade", "HYG", "LQD", None,
                        -1.16, "neutral", -0.01),
@@ -80,11 +82,24 @@ def test_payload_formats_figures_and_keeps_licensed_levels_out():
     assert summarise.payload_sha(p) == summarise.payload_sha(summarise.payload(_run()))
 
 
+def test_payload_gives_the_regime_as_directions():
+    m = summarise.payload(_run())["macro"]
+    assert m["regime"] == "no clear regime" and m["growth_momentum"] == "steady"
+    assert m["steady_band"] == "±0.50" and m["growth_z"] == "-0.14"
+    # A run stored with the old sign-only name keeps its z's but loses the name.
+    old = _run()
+    old["macro"]["regime"] = "stagflation"
+    m = summarise.payload(old)["macro"]
+    assert "regime" not in m and m["inflation_z"] == "+0.22"
+    assert "stagflation" not in json.dumps(summarise.payload(old))
+    assert "recession" in summarise.SYSTEM and "Never call it" in summarise.SYSTEM
+
+
 def test_unverified_finds_invented_figures_only():
     allowed = summarise.allowed_numbers(summarise.payload(_run()))
     ok = {"headline": "High yield pays 112 bp after losses, with value at -1.16.",
           "views": [{"id": "hy_vs_ig", "read": "Trend +1.21 against value −1.16; hold."}],
-          "classes": "", "timing": "Stagflation, growth z -0.14.", "risks": ["Three views."],
+          "classes": "", "timing": "No clear regime, growth z -0.14.", "risks": ["Three views."],
           "caveats": []}
     assert summarise.unverified(ok, allowed) == []
     bad = {**ok, "headline": "High yield pays 9.9% after losses and spreads rose 20%."}
@@ -110,7 +125,7 @@ GOOD = {"headline": "The scorecard leans toward European equities at +0.75.",
         "views": [{"id": "hy_vs_ig", "read": "Value -1.16 offsets trend +1.21; the band says hold."},
                   {"id": "eu_vs_us_eq", "read": "Value +1.25 drives a lean overweight."}],
         "classes": "European equities lead at +0.15 per unit of risk.",
-        "timing": "The regime proxy reads stagflation.",
+        "timing": "Growth and inflation momentum are both steady: no clear regime.",
         "risks": ["A reversal of the trend."], "caveats": ["Credit spreads start on 2023-05-15."]}
 
 

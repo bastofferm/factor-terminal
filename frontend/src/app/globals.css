@@ -104,7 +104,8 @@ html, body {
   /* Named rather than left to the blanket rule below: an infinite animation at
      0.01ms is a loop that never rests, and `both` fill on a zero-length run is
      a race with the paint. Switched off outright, each lands on its end state. */
-  .rise, .sweep, .pulse, .apt-a, .apt-b { animation: none; }
+  .rise, .sweep, .pulse, .apt-a, .apt-b, .rv-dot { animation: none; }
+  .rv-ping { animation: none; opacity: 0; }
   /* The sheen is a pass of light and nothing else, so it simply does not
      happen. The marks are different and the difference matters: their resting
      state is a dash shifted entirely off the path, which is how the drawing
@@ -151,6 +152,26 @@ html, body {
 @keyframes pulse {
   0%, 100% { opacity: 1; }
   50%      { opacity: 0.3; }
+}
+
+/* Today on a signal's histogram (Relative Value scorecard): the dot runs in from
+   the left edge of the history to its percentile, then a ring keeps pinging off
+   it. --dx is set per dot, the distance back to the left edge. The ring scales
+   about its own centre, not the SVG's origin. */
+.rv-dot { animation: rv-dot-in 0.9s cubic-bezier(0.22, 0.61, 0.36, 1) both; }
+@keyframes rv-dot-in {
+  from { transform: translateX(var(--dx, 0)); opacity: 0.3; }
+  to   { transform: none; opacity: 1; }
+}
+.rv-ping {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: rv-ping 1.8s ease-out 0.9s infinite;
+  opacity: 0;
+}
+@keyframes rv-ping {
+  0%   { transform: scale(1);   opacity: 0.55; }
+  100% { transform: scale(3.4); opacity: 0; }
 }
 
 /* --- the way-in tiles ---------------------------------------------------- */

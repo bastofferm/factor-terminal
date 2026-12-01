@@ -26,7 +26,7 @@ import { usePublishSnapshot } from "@/lib/chat-context";
 import { RV_METRICS as M } from "@/lib/relativeValueMetrics";
 import { LicenceNotes } from "@/components/returns/shared";
 import {
-  ClassesTable, CreditPanel, MacroPanel, Scorecard, SummaryPanel, fz,
+  ClassesTable, CreditPanel, MacroPanel, Scorecard, SummaryPanel, fz, regimeOf, regimeShort,
 } from "@/components/returns/RelativeValue";
 
 function differing(a: Record<string, any>, b: Record<string, any>): string[] {
@@ -136,7 +136,7 @@ export default function RelativeValuePage() {
   usePublishSnapshot(result ? {
     run_id: result.run_id, data_as_of: result.data_as_of,
     ten_year_anchor_run: result.forecast_run?.run_id ?? null,
-    regime: result.macro.regime,
+    regime: regimeOf(result.macro)?.label ?? null,
     growth_z: result.macro.growth.z, inflation_z: result.macro.inflation.z,
     views: result.views.map((v) => ({
       id: v.id, label: v.label, legs: `${v.long}/${v.short ?? "cash"}`, stance: v.stance,
@@ -184,8 +184,11 @@ export default function RelativeValuePage() {
 
       {result && (
         <MetricStrip>
-          <MetricCard label="Macro regime" value={result.macro.regime ?? "—"} metric={M.regime}
-                      sub={`growth ${fz(result.macro.growth.z)} · inflation ${fz(result.macro.inflation.z)}`} />
+          <MetricCard label="Growth / inflation momentum" value={regimeShort(regimeOf(result.macro))}
+                      metric={M.regime}
+                      sub={`growth ${fz(result.macro.growth.z)} · inflation ${fz(result.macro.inflation.z)}`
+                        + (regimeOf(result.macro) ? ` · steady inside ±${regimeOf(result.macro)!.band.toFixed(1)}`
+                          : " · re-run for the reading")} />
           <MetricCard label="Strongest view" value={strongest ? fz(strongest.score) : "—"} metric={M.score}
                       sub={strongest ? `${strongest.label} · ${strongest.stance}` : undefined} />
           <MetricCard label="Views to act on" value={`${result.views.filter((v) => v.act).length} of ${result.views.length}`}
@@ -284,6 +287,7 @@ function AssumptionsEditor({
         {field("strong", "Full stance from")}
         {field("no_trade", "No-trade band", { hint: "score change a month" })}
         {field("min_history_months", "Min. history", { step: 12, hint: "months for a z" })}
+        {field("regime_band", "Regime band", { step: 0.25, hint: "|z| below: steady" })}
         {field("k", "Tilt per score, pp", { pctField: true, step: 0.5 })}
         {field("a_max", "Max tilt, pp", { pctField: true, step: 0.5 })}
         {field("te_budget", "TE budget, %", { pctField: true, step: 0.25 })}
@@ -297,7 +301,8 @@ function AssumptionsEditor({
       <div className="mt-3 flex items-center gap-3 text-[11px] text-muted">
         <button className="btn-ghost" onClick={reset} disabled={disabled || !changed.length}>Reset to defaults</button>
         <span>Defaults: equal signal weights, neutral below {defaults.neutral}, full stance from {defaults.strong},
-          band {defaults.no_trade}, {pct(defaults.k, 0)} per unit of score up to {pct(defaults.a_max, 0)}, TE budget{" "}
+          band {defaults.no_trade}, growth and inflation steady inside ±{defaults.regime_band},{" "}
+          {pct(defaults.k, 0)} per unit of score up to {pct(defaults.a_max, 0)}, TE budget{" "}
           {pct(defaults.te_budget, 1)}; HY default rate {pct(defaults.hy_pd, 1)} (Moody&apos;s baseline), LGD{" "}
           {pct(defaults.lgd, 0)}.</span>
       </div>
