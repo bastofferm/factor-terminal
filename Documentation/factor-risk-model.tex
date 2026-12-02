@@ -1,0 +1,1490 @@
+% =====================================================================
+%  The Factor Risk Model: Specification, Estimation, Forecasting and
+%  Validation, with the data lineage of every quantity.
+%
+%  Build:  pdflatex -interaction=nonstopmode factor-risk-model.tex  (twice)
+%  Figures: python -m scripts.build_methodology_figures risk
+%
+%  Builds on factor-model-paper.tex (September 2026) and its appendices;
+%  the factor construction appendix is the generated factor-formulas.tex.
+% =====================================================================
+\documentclass[11pt,a4paper]{article}
+\newcommand{\doctitle}{The Factor Risk Model}
+\input{methodology-preamble}
+\hypersetup{pdftitle={The Factor Risk Model: Specification, Estimation, Forecasting and Validation},
+            pdfsubject={Return-based multi-asset factor risk model}}
+
+\begin{document}
+
+\titlepagex{The Factor Risk Model}
+{Specification, Estimation, Forecasting and Validation\\[0.4ex]
+ of a Daily Return-Based Multi-Asset Model, with Data Lineage}
+{December 2026}
+{%
+This document specifies the factor risk model of the terminal from raw prices to
+scored forecasts. Forty daily core factors in nine blocks, and eleven sector factors
+beside them, are constructed from 260 instruments and 56 level series; every input is
+a return, stationarity is tested rather than assumed, and each factor is stored twice,
+raw and block-orthogonalised. Exposures are estimated by rolling regression under a
+hashed specification; the factor covariance, specific risk and their assembly into a
+daily and an $h$-day volatility forecast are stated in the form in which they are
+implemented, including the beta-noise correction $\operatorname{tr}(\Sigma_F V)$, the
+lead-lag term of the multi-day covariance and the mean reversion of the $h$-day
+forecast. Every forecast is scored against its realised outcome and against two naive
+benchmarks with bias statistics, Mincer-Zarnowitz regressions, Kupiec and
+Christoffersen coverage tests, QLIKE losses and Diebold-Mariano tests. The
+specification is chosen by a model agent on a validation span and judged on a
+held-out one, and the portfolio-level backtest tests what one security cannot:
+whether the risk aggregates. Each metric is followed by its data lineage --- the
+vendor it comes from, the tables it is read from, the table and column that hold it,
+and the code that computes it --- and Appendix~\ref{app:lineage} collects them into
+one index.}
+
+\newpage
+\pagenumbering{roman}
+\setcounter{tocdepth}{2}
+{\hypersetup{linkcolor=ink}\tableofcontents}
+\newpage
+\pagenumbering{arabic}
+
+% =====================================================================
+\section{Introduction}
+\label{sec:intro}
+
+\subsection{The question the model answers}
+
+A holdings-based risk model asks what a portfolio owns. The model documented here
+asks what a security's return \emph{moves with}, and answers from the return series
+alone, in the return-based tradition of \citet{sharpe1992} applied across asset
+classes at daily frequency. Its advantage is coverage: any security the warehouse
+can price can be estimated --- 9{,}434 in the present installation. Its cost is that
+it sees only risks that have already appeared in returns, which is why specific risk
+carries a floor (Section~\ref{sec:specific}) and why every forecast is scored rather
+than asserted (Section~\ref{sec:validation}).
+
+This document is the reference specification. It restates the content of the
+September 2026 paper \emph{A Daily Return-Based Multi-Asset Factor Model} where the
+method is unchanged, extends it with what has been added since (sector factors, the
+multi-speed covariance, horizon reversion, the beta-noise correction, the model
+agent), and adds what that paper did not have: for every quantity, where its data
+come from and which database object holds it.
+
+\subsection{Notation and conventions}
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Symbol & Meaning \\
+\midrule
+$t$ & trading day on the model calendar (Section~\ref{sec:calendar}) \\
+$r_{i,t}$ & daily log total return of instrument $i$, in USD \\
+$c_t$ & daily cash rate, $\text{DFF}_{t}/100/252$ \\
+$x_{i,t} = r_{i,t} - c_{t-1}$ & excess return over cash \\
+$f_t \in \mathbb{R}^{K}$ & raw factor returns (\tbl{fact\_factor\_return.ret\_excess}) \\
+$\tilde f_t \in \mathbb{R}^{K}$ & orthogonalised factor returns (\tbl{fact\_factor\_return.ret\_orth}) \\
+$F_t$ & the panel a specification uses, $f_t$ or $\tilde f_t$ \\
+$\beta_i,\ \alpha_i$ & exposures and intercept of instrument $i$ \\
+$V_i$ & covariance matrix of $\hat\beta_i$ \\
+$\Sigma_F$ & factor covariance (annualised) \\
+$\sigma^2_{\varepsilon,i}$ & specific (idiosyncratic) variance (annualised) \\
+$h$ & forecast horizon in trading days (default 21) \\
+$\hat\sigma_t$ & predicted annualised volatility issued at $t$ \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Returns are natural logarithms; annualisation uses 252 trading days; sample standard
+deviations use $\text{ddof}=1$; the significance level is $0.05$ and every $p$-value
+is stored. All factors are excess returns over the effective federal funds rate,
+denominated in US dollars and timed to the New York close.
+
+The model is
+
+\eqn{x_{i,t} \;=\; \alpha_i \;+\; \beta_i^{\prime} F_t \;+\; \varepsilon_{i,t},
+\qquad \mathbb{E}[\varepsilon_{i,t}\mid F_t] = 0, \label{eq:model}}
+
+and the risk decomposition that follows from it is
+
+\eqn{\operatorname{Var}(r_p) \;=\; w^{\prime}B\,\Sigma_F\,B^{\prime}w
+\;+\; w^{\prime}\operatorname{diag}(\sigma^2_\varepsilon)\,w,
+\label{eq:riskdecomp}}
+
+with $B$ the matrix of exposures and $w$ portfolio weights. Equation
+\eqref{eq:riskdecomp} carries a constraint that is easy to violate in code: $\Sigma_F$
+must be the covariance of exactly the series the $\beta$s were estimated on. The
+specification records its panel, and the risk job builds $\Sigma_F$ from that panel
+(Section~\ref{sec:cov}).
+
+\subsection{How to read the lineage boxes}
+
+Every definition of a metric is followed by a box of four rows:
+
+\lineage{the external system the raw data come from (vendor, publisher, or
+\emph{derived} when the quantity is computed from other tables).}
+{the database tables and columns the computation reads.}
+{the table and column that hold the result, or \emph{not persisted} with the API
+route that computes it on request.}
+{the module and function that compute it.}
+
+Tables live in the PostgreSQL database \code{factors}; the schema is created by the
+idempotent migrations in \code{sql/001}--\code{020}. The prefix of a table name says
+what it is: \tbl{ref\_} reference data, \tbl{fact\_input\_} raw inputs,
+\tbl{fact\_} model facts, \tbl{dim\_} dimensions, \tbl{stage\_} run-scoped staging,
+\tbl{etl\_} run state, \tbl{agent\_} the model agent. The companion document
+\emph{The Data Process} describes how the inputs arrive.
+
+\subsection{The model end to end}
+
+Figure~\ref{fig:overview} is the computation in one picture: inputs at the top, the
+nightly factor build in the middle, and the on-demand estimation, forecasting and
+scoring at the bottom, each job writing to the tables on the right.
+
+\begin{figure}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+\tikzset{job/.append style={minimum width=36mm}, store/.append style={minimum width=50mm}}
+% inputs
+\node[src] (ret) at (0.4,0)  {instrument returns\\[-1pt]\tbl{fact\_input\_return}};
+\node[src] (lev) at (4.0,0)  {yields, spreads, rates\\[-1pt]\tbl{fact\_input\_level}};
+\node[src] (reg) at (7.6,0)  {factor definitions\\[-1pt]\tbl{ref\_factor}};
+% jobs (column at x = 4) and the tables they write (column at x = 10)
+\node[job] (bf) at (4,-1.6) {\code{build\_factors}\\[-1pt]transform, construct, orthogonalise};
+\node[job] (dg) at (4,-2.9) {\code{run\_diagnostics}\\[-1pt]stationarity battery, integrity checks};
+\node[job] (es) at (4,-4.6) {\code{run\_estimation}\\[-1pt]rolling regression under a \code{spec\_id}};
+\node[job] (fc) at (4,-5.9) {\code{run\_risk.forecast}\\[-1pt]$\hat\Sigma_F$, $\sigma^2_\varepsilon$, $\hat\sigma_t$, $\hat\sigma^{(h)}_t$, VaR};
+\node[job] (bt) at (4,-7.2) {\code{run\_risk.backtest}\\[-1pt]bias, MZ, Kupiec, QLIKE, DM};
+\node[job] (ag) at (4,-8.9) {model agent\\[-1pt]drives estimation and risk per candidate};
+\node[job] (pf) at (4,-10.2) {\code{run\_portfolio}\\[-1pt]54 large caps, five families};
+\node[store] (t1) at (10,-1.6) {\tbl{fact\_factor\_return}\\[-1pt]\code{ret\_excess} $f_t$ · \code{ret\_orth} $\tilde f_t$};
+\node[store] (t2) at (10,-2.9) {\tbl{fact\_series\_diagnostics}};
+\node[store] (t3) at (10,-4.6) {\tbl{dim\_model\_spec} · \tbl{fact\_loading}\\[-1pt]\tbl{fact\_loading\_cov} · \tbl{fact\_regression\_meta}};
+\node[store] (t4) at (10,-5.9) {\tbl{fact\_risk\_forecast}};
+\node[store] (t5) at (10,-7.2) {\tbl{fact\_risk\_backtest}};
+\node[store] (t6) at (10,-8.9) {\tbl{agent\_run} · \tbl{agent\_candidate} · \tbl{agent\_step}};
+\node[store] (t7) at (10,-10.2) {\tbl{fact\_portfolio\_backtest}};
+% reads
+\draw[flow] (ret.south) -- (bf.north west);
+\draw[flow] (lev.south) -- (bf.north);
+\draw[flow] (reg.south) -- (bf.north east);
+\foreach \a/\b in {bf/dg, dg/es, es/fc, fc/bt, bt/ag} \draw[flow] (\a) -- (\b);
+\draw[flow] (ret.south) ++(-0.6,0) |- ($(es.west)+(0,0.15)$);
+\draw[flow] ($(fc.west)+(0,-0.15)$) -- ++(-1.0,0) |- (pf.west);
+% writes
+\foreach \j/\t in {bf/t1, dg/t2, es/t3, fc/t4, bt/t5, ag/t6, pf/t7} \draw[dflow] (\j) -- (\t);
+\begin{scope}[on background layer]
+\node[lane, fit=(bf)(dg)] (n1) {};
+\node[lane, fit=(es)(fc)(bt)] (n2) {};
+\node[lane, fit=(ag)(pf)] (n3) {};
+\end{scope}
+\node[lbl] at ($(n1.north east)+(-2.2,0.0)$) {NIGHTLY};
+\node[lbl] at ($(n2.north east)+(-2.6,0.0)$) {ON DEMAND};
+\node[lbl] at ($(n3.north east)+(-3.0,0.0)$) {SELECTION, VALIDATION};
+\end{tikzpicture}}
+\caption{The factor risk model end to end. Each job (blue) reads the tables written
+above it and writes the tables on its right (dashed green). Estimation, forecasts
+and backtests are keyed by \code{spec\_id}; the model agent calls them for every
+candidate it scores.}
+\label{fig:overview}
+\end{figure}
+
+% =====================================================================
+\section{Inputs and their transformation}
+\label{sec:data}
+
+Every model input is transformed into a return before it can become a factor. This
+section defines the returns the model consumes and the transformations that make
+levels into returns; the factors themselves follow in Section~\ref{sec:factors}.
+
+\subsection{Instrument returns}
+
+For an instrument with dividend-adjusted closes $A_{i,t}$,
+
+\eqn{r_{i,t} \;=\; \ln\frac{A_{i,t}}{A_{i,t-1}}, \qquad
+r^{\text{simple}}_{i,t} = e^{r_{i,t}} - 1 .}
+
+Only total-return series are admissible as factor inputs: a \code{\^{}}-prefixed
+Yahoo index is a price-return level whose use as an equity factor would bias every
+equity beta down by the dividend yield, and a \code{=F} continuous future is a
+stitched front-month price with jumps at each roll. Such series carry
+\code{is\_total\_return = false} in the instrument master and are not eligible.
+
+\lineage{\code{xbrl\_sec} warehouse (\code{sec.fact\_cross\_asset},
+\code{fact\_prices\_us}, \code{fact\_prices\_jp}) over \code{postgres\_fdw};
+Yahoo Finance for the 13 instruments the warehouse lacks and for the daily refresh of
+every factor input.}
+{\tbl{warehouse\_sec.fact\_cross\_asset} (foreign table); Yahoo history API.}
+{\tbl{fact\_input\_return}\code{(instrument\_id, date, close, adj\_close, ret\_simple,
+ret\_log, volume, currency, source)}; instrument metadata in \tbl{ref\_instrument}
+(\code{is\_total\_return}, \code{role}, \code{is\_live}, \code{first\_obs},
+\code{last\_obs}).}
+{\code{pipeline/sync.py: sync\_returns, sync\_security};
+\code{pipeline/ingest\_yahoo.py: fetch} (returns recomputed from the stored
+\code{adj\_close}).}
+
+\subsection{Cash and excess returns}
+
+The cash rate is the effective federal funds rate, lagged one day because the
+overnight rate earned on day $t$ is set at $t-1$:
+
+\eqn{c_t = \frac{\text{DFF}_t}{100\cdot 252},\qquad x_{i,t} = r_{i,t} - c_{t-1}.
+\label{eq:excess}}
+
+\lineage{FRED series \code{DFF} (St.\ Louis Fed).}
+{\tbl{fact\_input\_level} with \code{series\_id = 'FRED:DFF'}.}
+{Not stored on its own; it is netted into every \tbl{fact\_factor\_return.ret\_excess}
+and into the dependent variable of each regression.}
+{\code{core/transforms.py: to\_excess\_return}; \code{seed.CASH\_RATE\_SERIES}.}
+
+\subsection{Yields become bond returns}
+\label{sec:ytr}
+
+A constant-maturity yield is $I(1)$ and never a regressor. It becomes the synthetic
+excess return of a par bond of tenor $T$:
+
+\eqn{r_t \;=\; -D(y_{t-1})\,\Delta y_t \;+\; \tfrac12\,C(y_{t-1})\,(\Delta y_t)^2
+\;+\; \frac{y_{t-1} - c^{\text{ann}}_{t-1}}{252},
+\label{eq:ytr}}
+
+with duration and convexity of a par bond with $m=2$ coupons a year evaluated at
+\emph{yesterday's} yield --- evaluating them at $y_t$ would price the move with
+information contained in the move:
+
+\eqn{D(y) = \frac{1 - (1 + y/m)^{-mT}}{y},\qquad
+C(y) = \frac{2}{y^2}\Bigl(1 - (1+y/m)^{-mT}\Bigr) - \frac{2T\,(1+y/m)^{-mT}}{y\,(1+y/m)} .}
+
+At $y\to 0$ the limits $D=T$ and $C=T(T+1/m)$ are used, which matters for the
+negative yields JGBs and Bunds have printed.
+
+\lineage{FRED constant-maturity Treasuries \code{DGS1MO}--\code{DGS30} and TIPS
+\code{DFII10}; ECB AAA curve \code{ECB:BUND\_1Y}--\code{30Y}; Japanese Ministry of
+Finance \code{MOF\_JP:JGB\_1Y}--\code{30Y} (the last two via the warehouse).}
+{\tbl{fact\_input\_level}\code{(series\_id, date, value)} joined to
+\tbl{ref\_level\_series}\code{(curve\_id, tenor\_years, transform)}.}
+{Intermediate only; the rates factors built from it are in
+\tbl{fact\_factor\_return}.}
+{\code{core/transforms.py: yield\_change\_to\_return, par\_bond\_modified\_duration,
+par\_bond\_convexity}; \code{pipeline/build\_factors.py: \_synthetic\_bond, \_curve}.}
+
+\subsection{Spreads become credit excess returns}
+
+An option-adjusted spread $s_t$ becomes a duration-matched credit excess return,
+
+\eqn{r_t \;=\; -D_{s}\,\Delta s_t \;+\; \frac{s_{t-1}}{252},}
+
+which by construction contains no government-rate component and so cannot
+double-count the duration already carried by the rates block.
+
+\lineage{FRED ICE BofA OAS ladder: \code{BAMLC0A0CM} (IG), \code{BAMLC0A1CAAA}--\code{A4CBBB},
+\code{BAMLH0A0HYM2} (HY), \code{BAMLH0A1HYBB}--\code{A3HYC}.}
+{\tbl{fact\_input\_level}, \tbl{ref\_level\_series} (\code{category = 'credit'}).}
+{Intermediate; credit factors in \tbl{fact\_factor\_return}.}
+{\code{core/transforms.py: spread\_change\_to\_excess\_return}.}
+
+\subsection{Other level transforms}
+
+The rule for each level series is stored in \tbl{ref\_level\_series.transform}:
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}llX@{}}
+\toprule
+Rule & Definition & Used for \\
+\midrule
+\code{diff} & $\Delta v_t = v_t - v_{t-1}$ & rates, stress indices \\
+\code{log\_diff} & $\Delta \ln v_t$ & VIX, reverse repo, dollar index \\
+\code{diff\_std} & $\Delta v_t / \operatorname{sd}_{252}(\Delta v)_{\le t}$, at least 60 obs. & liquidity and stress block \\
+release event & $\Delta v_k/\operatorname{sd}_{52}(\Delta v)$ on release day, $0$ otherwise & weekly NFCI \\
+vol.\ surprise & $\lvert r_t\rvert / s_{t-1} - \sqrt{2/\pi}$, $s^2$ EWMA($r^2$), $H=21$ & \code{vol\_rates} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The standardising windows are strictly trailing. A weekly series is never forward
+filled onto the daily grid: a filled series carries no news between releases while
+the regression counts every filled day as independent, so standard errors are
+understated and autocorrelation is manufactured. The release-event factor is instead
+zero on non-release days and is dated by \emph{publication}: NFCI readings are read
+from ALFRED as first releases and placed on the Wednesday the Chicago Fed publishes
+them, not on the Friday FRED files them under.
+
+\lineage{FRED; ALFRED first releases for \code{NFCI} (stored as
+\code{FRED:NFCI@release}); ECB \code{CISS}.}
+{\tbl{fact\_input\_level}, \tbl{ref\_level\_series.transform}.}
+{Intermediate; resulting factors in \tbl{fact\_factor\_return}.}
+{\code{core/transforms.py: diff, log\_diff, diff\_standardized,
+sparse\_release\_change, abs\_return\_surprise};
+\code{pipeline/ingest\_fred.py: fetch\_first\_releases, release\_points}.}
+
+\subsection{Currency legs on the New York clock}
+\label{sec:fx}
+
+Every factor is a New York-close return, and Yahoo's \code{=X} pairs are not: from
+4 August 2010 the close Yahoo files under $t$ is the London-midnight rate, a day
+behind New York. The timing of every FX leg therefore comes from the NY-listed
+CurrencyShares trust that holds the currency (\code{FXE}, \code{FXY}, \code{FXB},
+\code{FXF}, \code{FXC}, \code{FXA}). A trust's total return is spot plus the deposit
+rate it earns less its fee, and that accrual is stripped against the Yahoo spot
+level $S$ over a trailing year:
+
+\eqn{s_t \;=\; r^{\text{trust}}_t - a_t,\qquad
+a_t \;=\; \frac{\bigl[\ln P_{t-1} - \ln P_{t-1-W}\bigr] - \bigl[\ln S_{t-1} - \ln S_{t-1-W}\bigr]}{W},
+\quad W = 252 .}
+
+Before the trust has a year of history, and only before 2010-08-04, the Yahoo spot
+change stands in.
+
+\lineage{Yahoo Finance: trusts \code{FXE, FXY, FXB, FXF, FXC, FXA} and pairs
+\code{EURUSD=X, USDJPY=X, \dots}}
+{\tbl{fact\_input\_return} (trusts and pairs; pairs as spot levels via \code{close}).}
+{Intermediate; FX factors (\code{fx\_usd}, \code{fx\_jpy}, \code{fx\_em},
+\code{fx\_carry}) and the GBP leg of \code{rt\_uk} in \tbl{fact\_factor\_return}.}
+{\code{pipeline/build\_factors.py: fx\_spot\_return, ny\_spot};
+\code{seed.FX\_SPOT, YAHOO\_FX\_LAGGED\_FROM, FX\_FFILL\_LIMIT = 5}.}
+
+A security priced in another currency is converted at ingestion. A Tokyo close at
+$t$, held by a dollar investor, is worth at that evening's New York close the yen
+price times that evening's rate, so with $t'$ the security's previous trading day
+
+\eqn{r^{\text{USD}}_{i,t} \;=\; r^{\text{local}}_{i,t} + \sum_{d\in(t',\,t]} s_d ,}
+
+which carries a US day on which Tokyo was shut into the next Tokyo return and counts
+every FX move exactly once. A row whose interval contains a missing FX day is dropped.
+
+\lineage{Warehouse \code{fact\_prices\_jp} (local prices); the NY-close spot legs
+above.}
+{\tbl{warehouse\_sec.fact\_prices\_jp}, \tbl{fact\_input\_return} (trusts, pairs).}
+{\tbl{fact\_input\_return} with \code{currency = 'USD'} for the converted security;
+currency liveness in \tbl{ref\_fx\_coverage}.}
+{\code{pipeline/sync.py: sync\_security, convert\_to\_base, refresh\_fx\_coverage}.}
+
+\subsection{The trading calendar}
+\label{sec:calendar}
+
+The model calendar is derived from the data. A weekday is a trading day when at least
+30\% of the peak number of non-crypto factor inputs report a return on it:
+
+\eqn{\text{trading}(d) \iff \text{weekday}(d)\ \wedge\
+n_{\text{factor}}(d) \;\ge\; \max\bigl(1,\ \lfloor 0.3\,\max_{d'} n_{\text{factor}}(d')\rfloor\bigr).}
+
+Crypto is excluded: priced seven days a week it once added 1{,}229 weekend rows on
+which every other factor was missing, shortening every 252-row window and dropping
+equity factors below the covariance coverage threshold. An NYSE session that misses
+the quorum is reported as missing data, not silently dropped.
+
+\lineage{Derived from instrument returns; holiday rules for NYSE, LSE and FX in code.}
+{\tbl{fact\_input\_return} $\bowtie$ \tbl{ref\_instrument} (\code{role},
+\code{asset\_class}).}
+{\tbl{ref\_calendar}\code{(date, is\_trading\_day, n\_live\_instruments)}.}
+{\code{pipeline/sync.py: rebuild\_calendar}; \code{pipeline/build\_factors.py:
+trading\_calendar, quorum, dropped\_sessions}; \code{pipeline/calendars.py}.}
+
+% =====================================================================
+\section{The factor universe}
+\label{sec:factors}
+
+\subsection{Blocks and construction methods}
+
+Forty core factors span nine blocks (Table~\ref{tab:blocks}); eleven sector factors
+(role \code{sector}) sit beside them and enter a regression only as a stock's own
+GICS sector. Each factor is a declarative construction stored verbatim as JSON in the
+registry and executed by one of twelve builders:
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Method & Construction \\
+\midrule
+\code{single} & $f_t = x^{(a)}_t$: one fund's excess return \\
+\code{spread} & $f_t = x^{(a)}_t - x^{(b)}_t$: long one fund, short another \\
+\code{basket} & $f_t = \sum_j w_j x^{(j)}_t$ \\
+\code{synthetic\_bond}, \code{curve} & bond returns of \eqref{eq:ytr}; level, slope ($5(u^{10}-u^{2})$ with $u=b/D$), curvature \\
+\code{level\_transform}, \code{spread\_level} & a level series under its \code{transform} rule; a spread's excess return \\
+\code{variance\_premium} & implied minus realised variance (VIX$^2$ against trailing $r^2$) \\
+\code{abs\_return\_surprise} & volatility surprise of a return series \\
+\code{tsmom} & time-series momentum across assets, sign of the 12-month return, vol-scaled \\
+\code{xs\_momentum} & cross-sectional momentum: long winners, short losers \\
+\code{fx\_spot}, \code{fx\_carry} & NY-close spot legs; policy-rate-differential carry basket \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+A factor built from standardised changes rather than returns is put on a return scale
+by a constant, $f_t \leftarrow f_t\,\sigma^{\star}/(\sqrt{252}\,\operatorname{sd}(f))$
+with $\sigma^\star = 10\%$; a constant rescaling maps $\beta\to\beta/k$ and
+$\sigma\to k\sigma$ and leaves every predicted variance, $t$-statistic and $R^2$
+unchanged, so the full-sample scalar is not a look-ahead. Appendix~\ref{app:formulas}
+gives each factor's construction as an explicit formula over named instruments,
+generated from the registry and tested against the builder's output.
+
+\begin{table}[htbp]
+\centering
+\caption{The factor panel. 51 factors, 259{,}475 factor-days from 2003-12-02 to
+2026-11-27 (\tbl{fact\_factor\_return}, December 2026). Volatilities are of the raw
+series.}
+\label{tab:blocks}
+\small
+\begin{tabularx}{\textwidth}{@{}lXr@{}}
+\toprule
+\textbf{Block} & \textbf{Factors} & \textbf{Ann.\ vol} \\
+\midrule
+Equity market & \code{eq\_global}, \code{eq\_us}, \code{eq\_europe}, \code{eq\_japan}, \code{eq\_em}, \code{eq\_size}, \code{eq\_cyclical} & 10.6--27.3\% \\
+Equity style & \code{sty\_value}, \code{sty\_momentum}, \code{sty\_quality}, \code{sty\_lowvol} & 13.4--20.2\% \\
+Rates & \code{rt\_us\_level}, \code{rt\_us\_slope}, \code{rt\_us\_curve}, \code{rt\_ea\_level}, \code{rt\_jp\_level}, \code{rt\_uk}, \code{rt\_breakeven} & 1.4--12.6\% \\
+Credit & \code{cr\_ig}, \code{cr\_hy}, \code{cr\_loans}, \code{cr\_em\_hard}, \code{cr\_em\_local} & 5.8--10.8\% \\
+FX & \code{fx\_usd}, \code{fx\_jpy}, \code{fx\_em}, \code{fx\_carry} & 7.5--11.5\% \\
+Commodities & \code{cm\_broad}, \code{cm\_energy}, \code{cm\_gold}, \code{cm\_agri}, \code{cm\_industrial} & 16.7--37.6\% \\
+Volatility & \code{vol\_equity}, \code{vol\_rates}, \code{vol\_variance\_premium} & 10.0--67.7\% \\
+Liquidity \& stress & \code{liq\_conditions}, \code{liq\_funding}, \code{liq\_risk\_off} & 10.0--20.8\% \\
+Alt.\ risk premia & \code{arp\_trend}, \code{arp\_xs\_momentum} & 5.5--19.5\% \\
+\midrule
+Equity sector$^{\ast}$ & \code{sec\_tech}, \code{sec\_financials}, \code{sec\_health}, \code{sec\_industrials}, \code{sec\_discretionary}, \code{sec\_staples}, \code{sec\_energy}, \code{sec\_materials}, \code{sec\_utilities}, \code{sec\_real\_estate}, \code{sec\_communication} & 14.0--29.4\% \\
+\bottomrule
+\end{tabularx}
+
+\smallskip
+{\footnotesize $^{\ast}$Role \code{sector}: SPDR sector funds residualised against
+\code{eq\_global}, \code{eq\_us} and \code{eq\_cyclical}; a stock may add only the
+factor of its own sector.\par}
+\end{table}
+
+\lineage{Derived from instrument returns and level series (Section~\ref{sec:data}).}
+{\tbl{fact\_input\_return}, \tbl{fact\_input\_level}, \tbl{ref\_level\_series};
+the definitions in \tbl{ref\_factor}\code{(construction JSONB, block\_id,
+hierarchy\_level, orthogonalize\_against, role, version)} and
+\tbl{ref\_factor\_block}.}
+{\tbl{fact\_factor\_return}\code{(factor\_id, date, ret\_log, ret\_excess, ret\_orth,
+n\_inputs, is\_complete)}; per-factor run state in \tbl{etl\_item\_state}
+(\code{job = 'build\_factors'}).}
+{\code{pipeline/factor\_defs.py} (definitions, \code{validate}, \code{build\_order});
+\code{pipeline/build\_factors.py: build\_one, BUILDERS, write\_factor}.}
+
+The panel is written up to a common as-of date: rates arrive from FRED a day after
+the equity close, so on most nights the newest day has equity factors and no rates
+factors. Every factor whose last value lies within two sessions of the newest is cut
+at the earliest of their last dates, so every stored row is complete
+(\code{build\_factors.common\_as\_of}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{risk-factor-panels}
+\caption{Cumulative log excess return of one factor per block, raw $f_t$ (brick) and
+orthogonalised $\tilde f_t$ (navy); level-0 factors coincide. Shaded: 2008--09,
+early 2020, 2022. Source: \tbl{fact\_factor\_return.ret\_excess} and
+\tbl{ret\_orth}.}
+\label{fig:panels}
+\end{figure}
+
+\subsection{Validation against published factors}
+
+Published factor series lag by one to two months and never drive the model. They are
+kept to establish that a construction measures what its name claims: the correlation
+over common days,
+
+\eqn{\rho\bigl(f, f^{\text{ref}}\bigr) = \operatorname{corr}\bigl(\{f_t\},\{f^{\text{ref}}_t\}\bigr)_{t\in\mathcal{T}_f\cap\mathcal{T}_{\text{ref}}},}
+
+is computed for the raw and the orthogonalised series (Table~\ref{tab:refval}).
+
+\begin{table}[htbp]
+\centering
+\caption{Correlation with published reference factors (measured October 2026).}
+\label{tab:refval}
+\small
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+\textbf{Factor} & \textbf{Reference} & \textbf{Raw} & \textbf{Orthogonalised} & \textbf{Overlap} \\
+\midrule
+\code{eq\_global}    & Mkt-RF        & 0.963 & 0.963 & 4{,}551 \\
+\code{eq\_size}      & SMB           & 0.914 & 0.874 & 4{,}287 \\
+\code{sty\_momentum} & Mom           & 0.207 & 0.638 & 3{,}006 \\
+\code{sty\_value}    & HML           & 0.194 & 0.499 & 3{,}006 \\
+\code{sty\_lowvol}   & BAB (AQR)     & $-0.002$ & 0.199 & 3{,}363 \\
+\code{sty\_quality}  & RMW           & $-0.145$ & 0.143 & 2{,}943 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\lineage{Kenneth French data library (US, Developed, Japan; 3-, 5-factor and
+momentum, daily) and AQR (BAB, HML Devil), via the warehouse.}
+{\tbl{warehouse\_sec.fact\_fama\_french} $\to$
+\tbl{fact\_reference\_factor}\code{(dataset, factor, date, ret\_pct, ret\_log)};
+\tbl{fact\_factor\_return}.}
+{Not persisted; computed by \code{GET /api/factors/\{id\}/reference-comparison}.}
+{\code{pipeline/sync.py: sync\_reference\_factors}; \code{app/routers/factors.py}.}
+
+As raw long-only fund returns, the style proxies correlate with their academic
+counterparts at 0.21 or less, because market beta swamps the style; after removing
+market and sector, momentum reaches 0.64 and value 0.50. Quality (0.14) and low
+volatility (0.20) remain weak proxies.
+
+% =====================================================================
+\section{Block orthogonalisation}
+\label{sec:orth}
+
+\subsection{Definition}
+
+Each factor carries a hierarchy level. A level-0 factor is used raw; a factor at level
+$\ell$ is replaced by its residual after projection on the (already orthogonalised)
+factors it names at lower levels:
+
+\eqn{\tilde f^{(\ell)}_t \;=\; f^{(\ell)}_t \;-\; \hat a_{\tau(t)} \;-\;
+\hat b_{\tau(t)}^{\prime}\, \tilde f^{(<\ell)}_t , \label{eq:resid}}
+
+where $\tau(t)$ is the last refit date at or before $t$. The coefficients are fitted
+by least squares on the half-open trailing window $[\tau-504,\ \tau)$, refitted every
+21 days, and require at least $\max(252,\,k+2)$ complete observations; before the
+first successful fit $\tilde f_t$ is undefined rather than equal to $f_t$. Because
+downstream factors residualise against the orthogonalised series, the hierarchy
+compounds: global precedes regional, market precedes style, rates precede credit.
+
+\lineage{Derived.}
+{\tbl{fact\_factor\_return.ret\_excess} of the factor and of its targets in
+\tbl{ref\_factor.orthogonalize\_against}.}
+{\tbl{fact\_factor\_return.ret\_orth}.}
+{\code{core/orthogonalize.py: orthogonalize(mode='rolling')};
+\code{pipeline/build\_factors.py: run}.}
+
+Full-sample residualisation is exactly orthogonal and uses the future. The trailing
+fit costs a small, measured residual correlation (Table~\ref{tab:causal}); an
+expanding fit is worse than either, because it never forgets a 2008 loading.
+
+\begin{table}[htbp]
+\centering
+\caption{Residual correlation with the regressor block, by fitting scheme.}
+\label{tab:causal}
+\small
+\begin{tabular}{@{}lrl@{}}
+\toprule
+\textbf{Scheme} & \textbf{Residual correlation} & \textbf{Look-ahead} \\
+\midrule
+Rolling, 504 days, refit 21 (used) & $-0.05$ & none \\
+Expanding                & $-0.34$ & none \\
+Full sample              & $\phantom{-}0.00$ & yes \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{What it buys}
+
+Two measures summarise the effect per factor: the correlation with each target
+before and after, and the share of variance removed,
+
+\eqn{\Delta_{\text{var}} = 1 - \frac{\operatorname{Var}(\tilde f)}{\operatorname{Var}(f)} .}
+
+ \code{eq\_us} loses 94\% of its variance and its
+correlation with \code{eq\_global} goes from 0.967 to $-0.020$; \code{fx\_carry}
+keeps a correlation of $+0.16$ with \code{fx\_jpy}, the signature of a three-legged
+basket dominated by its funding currency. Across the panel the mean absolute
+off-diagonal correlation falls from 0.24 to 0.08 (Figure~\ref{fig:corr}).
+
+\lineage{Derived.}
+{\tbl{fact\_factor\_return.ret\_excess}, \tbl{ret\_orth}.}
+{Not persisted; computed by \code{GET /api/factors/\{id\}/comparison} and
+\code{POST /api/matrix} (correlation matrix and PCA, either panel).}
+{\code{app/routers/factors.py}, \code{app/routers/matrix.py};
+\code{core/covariance.py: describe}.}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{risk-corr-heatmaps}
+\caption{Correlation matrices of the 40 core factors on complete days since January
+2015, ordered by block and hierarchy level, raw (left) and orthogonalised (right).
+Source: \tbl{fact\_factor\_return}.}
+\label{fig:corr}
+\end{figure}
+
+The two panels answer different questions. A raw beta is a total exposure (1.02 to
+global equity means what it says); an orthogonalised beta is incremental --- what the
+block adds beyond the blocks above it. Measured out of sample on AAPL with all else
+fixed, the raw panel fits better in sample (adjusted $R^2$ 0.481 against 0.441) and
+forecasts worse (Mincer-Zarnowitz slope 0.33 against 0.93), which is the case for the
+hierarchy in two numbers.
+
+% =====================================================================
+\section{The stationarity battery}
+\label{sec:stationarity}
+
+Every factor and every instrument is tested twice, over its full history
+(\code{window\_days = 0}) and over the trailing 252 days: a series can be stationary
+over twenty years and broken over the last six months.
+
+\subsection{Tests}
+
+\paragraph{Unit root, read jointly}
+The augmented Dickey-Fuller regression with a constant and AIC-selected lags,
+
+\eqn{\Delta x_t = \mu + \gamma x_{t-1} + \textstyle\sum_{j=1}^{p}\phi_j\Delta x_{t-j} + e_t,
+\qquad H_0:\ \gamma = 0,}
+
+and the KPSS statistic for level stationarity, with $S_t$ the partial sums of the
+demeaned series and $\hat\sigma^2_{\text{LR}}$ the Newey-West long-run variance,
+
+\eqn{\eta = \frac{1}{T^2}\sum_{t=1}^{T} S_t^2 \big/ \hat\sigma^2_{\text{LR}},
+\qquad H_0:\ \text{stationary},}
+
+have opposite nulls. Read together they give four verdicts (Table~\ref{tab:joint});
+only ``ADF does not reject, KPSS rejects'' blocks a series. Phillips-Perron is
+reported alongside. When both reject, Zivot-Andrews searches a single endogenous break
+and stores its date.
+
+\begin{table}[htbp]
+\centering\small
+\caption{Joint reading of ADF and KPSS at the 5\% level.}
+\label{tab:joint}
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{ADF} & \textbf{KPSS} & \textbf{Reading} & \textbf{Verdict} \\
+\midrule
+rejects & does not reject & stationary & pass \\
+does not reject & rejects & unit root & \textbf{fail} \\
+rejects & rejects & break or heteroskedasticity & warn (runs Zivot-Andrews) \\
+does not reject & does not reject & inconclusive & warn \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Stale pricing} The Lo-MacKinlay variance ratio, heteroskedasticity-robust,
+at $q\in\{2,5,10\}$, and the Ljung-Box statistic at 10 lags on returns and on squared
+returns:
+
+\eqn{\mathrm{VR}(q) = \frac{\operatorname{Var}\bigl(\sum_{j=0}^{q-1} r_{t-j}\bigr)}{q\operatorname{Var}(r_t)},\qquad
+Q_{10} = T(T+2)\sum_{k=1}^{10}\frac{\hat\rho_k^2}{T-k}.}
+
+\paragraph{Heteroskedasticity and distribution} Engle's ARCH-LM ($T R^2$ of
+$e_t^2$ on ten of its lags), first-order autocorrelation, skewness $S$, excess
+kurtosis $K$ and Jarque-Bera $\mathrm{JB} = \tfrac{T}{6}\bigl(S^2 + K^2/4\bigr)$ are
+recorded and never gated on: clustering and fat tails are the normal condition of a
+daily return.
+
+\paragraph{Coverage} Observation count, number of gaps, the zero-return share and the
+maximum absolute return. A zero-return share above 50\% fails (the series is not
+really trading), above 20\% warns.
+
+\subsection{Verdict}
+
+\begin{center}\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Condition & Verdict & Flag \\
+\midrule
+joint reading ``unit root'' & fail & \code{unit\_root} \\
+fewer than 60 observations & fail & \code{too\_short} \\
+zero variance & fail & \code{constant} \\
+zero-return share $>0.50$ & fail & \code{illiquid} \\
+inconclusive & warn & \code{inconclusive\_unit\_root} \\
+both tests reject (break) & warn & \code{structural\_break} \\
+fewer than 252 observations & warn & \code{short\_history} \\
+zero-return share $>0.20$ & warn & \code{sparse\_trading} \\
+$\lvert\mathrm{VR}-1\rvert>0.25$ with significant $p$ & warn & \code{stale\_pricing} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+For a sparse release factor the tests run on the non-zero subsequence. On the
+252-day window in December 2026, 263 series pass, 45 warn and one fails.
+
+\lineage{Derived from returns and factor returns.}
+{\tbl{fact\_factor\_return.ret\_orth} (factors), \tbl{fact\_input\_return.ret\_log}
+(instruments).}
+{\tbl{fact\_series\_diagnostics}\code{(series\_key, series\_type, as\_of\_date,
+window\_days, adf\_stat, adf\_p, kpss\_stat, kpss\_p, pp\_stat, pp\_p, za\_stat, za\_p,
+za\_break\_date, vr2, vr5, vr10, vr*\_p, lb10\_stat, lb10\_p, lb\_sq10\_p, arch\_lm\_p,
+ac1, mean\_ann, sd\_ann, skew, excess\_kurtosis, jb\_p, n\_obs, n\_gaps,
+zero\_return\_share, max\_abs\_return, verdict, verdict\_reason, flags)}; the latest
+row per series in the view \tbl{v\_series\_diagnostics\_latest}.}
+{\code{core/stationarity.py}; \code{pipeline/run\_diagnostics.py: run}.}
+
+Before the battery, three integrity checks are recorded as items of the diagnostics
+run: every stored \code{ret\_log} equals $\ln(\code{adj\_close}_t/\code{adj\_close}_{t-1})$
+to $10^{-9}$ (\code{check:returns}); no instrument misses a session of its exchange
+(\code{check:gaps}); no NYSE session fell short of the calendar quorum
+(\code{check:calendar}). They are stored in \tbl{etl\_item\_state}
+(\code{job = 'run\_diagnostics'}, \code{item\_key = 'check:*'}).
+
+% =====================================================================
+\section{Exposure estimation}
+\label{sec:estimation}
+
+\subsection{The specification and its hash}
+
+Every control that changes an estimate is part of a specification: factor set,
+estimator (OLS, Huber, ridge), window (63--756 days), step (1d to 6m), weighting
+(equal or exponential with half-life $H$), HAC lags, ridge $\lambda$, Dimson lags and
+the factors they apply to, winsorisation bounds, minimum observations, and the panel
+(\code{orthogonalized}). The canonicalised specification hashes to a
+\code{spec\_id}; loadings, diagnostics, forecasts and backtests are all keyed by it,
+so a repeated request is a table read and every stored number can be traced to the
+settings that produced it.
+
+\lineage{User request or model agent.}
+{---}
+{\tbl{dim\_model\_spec}\code{(spec\_id, factor\_set, estimator, window\_days,
+step\_days, weighting, ewma\_halflife, hac\_lags, ridge\_lambda, dimson\_lags,
+dimson\_factors, orthogonalized, winsor\_lo, winsor\_hi, min\_obs, base\_ccy)}.}
+{\code{pipeline/run\_estimation.py: Spec, spec\_id}; \code{POST /api/loadings/estimate}.}
+
+\subsection{Estimators}
+
+For a window of $n$ days ending at $\tau$ with design $X$ (a column of ones and the
+factor panel) and dependent variable $y = x_{i,\cdot}$:
+
+\paragraph{Weighted least squares}
+\eqn{\hat\theta = (X^{\prime}WX)^{-1}X^{\prime}Wy,\qquad
+W = \operatorname{diag}(w),\quad w_t \propto 2^{-(\tau - t)/H},\ \bar w = 1,}
+with $w_t = 1$ under equal weighting.
+
+\paragraph{Huber} Iteratively reweighted least squares, five iterations, tuning
+constant $\delta = 1.345$ (95\% Gaussian efficiency):
+$\psi(z) = \min\bigl(1,\ \delta/\lvert z\rvert\bigr)$, $z_t = e_t/\hat s$ with
+$\hat s$ a robust residual scale.
+
+\paragraph{Ridge} The penalty applies to standardised slopes and leaves the intercept
+free; with factor standard deviations $\sigma_j$,
+\eqn{\bigl(X^{\prime}X + \lambda n\operatorname{diag}(0,\sigma_1^2,\dots,\sigma_K^2)\bigr)\hat\theta = X^{\prime}y .}
+
+\paragraph{Dimson} Lagged copies of (a named subset of) the panel enter the design;
+the coefficients are summed,
+\eqn{x_{i,t} = \alpha + \sum_{\ell=0}^{L}\beta^{(\ell)\prime}F_{t-\ell} + \varepsilon_t,\qquad
+\hat\beta^{\text{D}} = \sum_{\ell}\hat\beta^{(\ell)},}
+\eqn{\operatorname{se}\bigl(\hat\beta^{\text{D}}_j\bigr) = \Bigl(\textstyle\sum_\ell\sum_m
+\operatorname{Cov}\bigl(\hat\beta^{(\ell)}_j,\hat\beta^{(m)}_j\bigr)\Bigr)^{1/2}.}
+Only lags, never leads: a lead would use tomorrow's factor return.
+
+\paragraph{HAC standard errors} Newey-West with Bartlett weights and the automatic
+bandwidth $L = \lfloor 4(n/100)^{2/9}\rfloor$ (5 lags at 252 days):
+\eqn{\hat V = (X^{\prime}X)^{-1}\Bigl[\Gamma_0 + \sum_{\ell=1}^{L}\Bigl(1-\frac{\ell}{L+1}\Bigr)
+(\Gamma_\ell + \Gamma_\ell^{\prime})\Bigr](X^{\prime}X)^{-1},\quad
+\Gamma_\ell = \tfrac1n\textstyle\sum_t e_t e_{t-\ell}\, x_t x_{t-\ell}^{\prime}.}
+
+\paragraph{Winsorisation} Optional clipping of the dependent variable to its 1st and
+99th percentile inside the window.
+
+\lineage{Derived.}
+{\tbl{fact\_input\_return.ret\_log} of the instrument (pulled on demand by
+\code{sync\_security} if absent), \tbl{fact\_input\_level} (\code{FRED:DFF}),
+\tbl{fact\_factor\_return} (\code{ret\_orth} or \code{ret\_excess} per the spec),
+\tbl{fact\_series\_diagnostics} (factors failing the gate are dropped).}
+{\tbl{fact\_loading}\code{(spec\_id, instrument\_id, window\_end, factor\_id, beta,
+se, t\_stat, p\_value, vif)}; the full coefficient covariance $\hat V$ after any
+Dimson collapse in \tbl{fact\_loading\_cov}\code{(factor\_ids, cov)} (row-major).}
+{\code{core/regression.py: fit, newey\_west\_cov, newey\_west\_lags, dimson\_design,
+collapse\_dimson, ewma\_weights}; \code{pipeline/run\_estimation.py}.}
+
+\subsection{Per-window diagnostics}
+
+Each window stores its own fit statistics rather than only the loading vector. With
+$e_t$ the residuals, $k$ regressors and $n$ observations:
+
+\eqn{R^2 = 1 - \frac{\sum e_t^2}{\sum (y_t-\bar y)^2},\quad
+\bar R^2 = 1 - (1-R^2)\frac{n-1}{n-k-1},\quad
+F = \frac{R^2/k}{(1-R^2)/(n-k-1)},}
+\eqn{\text{RMSE} = \Bigl(\tfrac{1}{n}\textstyle\sum e_t^2\Bigr)^{1/2},\quad
+\sigma^{\text{in}}_\varepsilon = \sqrt{252}\Bigl(\tfrac{1}{n-k-1}\textstyle\sum e_t^2\Bigr)^{1/2},\quad
+\text{DW} = \frac{\sum_{t\ge2}(e_t-e_{t-1})^2}{\sum e_t^2},}
+\eqn{\kappa = \frac{s_{\max}(Z)}{s_{\min}(Z)},\qquad
+\mathrm{VIF}_j = \bigl[\operatorname{corr}(X)^{-1}\bigr]_{jj},\qquad
+\alpha^{\text{ann}} = 252\,\hat\alpha,}
+
+with $Z$ the standardised regressors, so that the condition number $\kappa$ measures
+collinearity rather than the spread of factor volatilities. Ljung-Box and ARCH-LM
+$p$-values of the residuals justify the HAC errors. A quality score counts five
+conditions: $\bar R^2>0.20$, $p_F<0.05$, $n\ge126$, $\kappa<30$,
+$1.5\le\text{DW}\le2.5$.
+
+\lineage{Derived.}
+{As for the loadings.}
+{\tbl{fact\_regression\_meta}\code{(window\_start, n\_obs, alpha, se\_alpha, t\_alpha,
+r2, adj\_r2, f\_stat, f\_p, rmse, resid\_vol\_ann, durbin\_watson, condition\_number,
+max\_vif, lb\_resid\_p, arch\_lm\_resid\_p)}; score in the view
+\tbl{v\_regression\_quality.score}.}
+{\code{core/regression.py: fit, condition\_number, \_vif};
+\code{pipeline/run\_estimation.py}.}
+
+\subsection{Stability}
+
+Between consecutive windows, on the set $C$ of factors common to both,
+
+\eqn{d_{L_1} = \sum_{j\in C}\bigl\lvert\hat\beta^{(\tau)}_j - \hat\beta^{(\tau-1)}_j\bigr\rvert,
+\qquad \rho_\beta = \operatorname{corr}\bigl(\hat\beta^{(\tau)}_C,\hat\beta^{(\tau-1)}_C\bigr),
+\qquad \lvert C\rvert \text{ recorded},}
+
+because $d_{L_1}$ falls mechanically as the common basis narrows.
+
+\lineage{Derived.}
+{\tbl{fact\_loading} of the previous window.}
+{\tbl{fact\_regression\_meta}\code{(beta\_shift\_l1, beta\_corr\_prev, beta\_overlap)};
+served by \code{GET /api/loadings/\{spec\}/\{instrument\}/stability}.}
+{\code{core/regression.py: beta\_stability}.}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{risk-betas}
+\caption{Rolling exposures of AAPL under the model agent's specification (ridge,
+$\lambda=0.1$, 252-day window, monthly step, exponential weights with half-life 126
+days, orthogonalised 20-factor equity template including \code{sec\_tech}); the five
+largest mean absolute loadings. Source: \tbl{fact\_loading}, \code{spec\_id}
+\code{e2782dda\dots}.}
+\label{fig:betas}
+\end{figure}
+
+% =====================================================================
+\section{Factor covariance}
+\label{sec:cov}
+
+At each forecast date $t$ the covariance is estimated on the trailing window of
+$W_\Sigma = 504$ rows of the panel the specification names. A factor enters only if
+it is observed on at least 90\% of the window, and the estimate requires at least
+$\max(60,\,k+5)$ complete rows. Annualised by 252 throughout.
+
+\paragraph{Sample} $S = \frac{1}{T-1}\sum_t (F_t-\bar F)(F_t-\bar F)^{\prime}$.
+
+\paragraph{Exponentially weighted} With weights $w_t \propto 2^{-(T-t)/H}$ summing to
+one and deviations from the weighted mean,
+\eqn{\hat\Sigma_{\text{EWMA}}(H) = \frac{\sum_t w_t (F_t-\bar F_w)(F_t-\bar F_w)^{\prime}}{1-\sum_t w_t^2}.}
+
+\paragraph{Ledoit-Wolf} Shrinkage toward the constant-correlation target
+\citep{ledoit2003}: $F_{ii}=s_i^2$, $F_{ij} = \bar r\,s_is_j$, and
+\eqn{\hat\Sigma_{\text{LW}} = \delta^\star F + (1-\delta^\star)S,\qquad
+\delta^\star = \max\Bigl\{0,\min\Bigl\{1,\frac{\hat\pi-\hat\rho}{\hat\gamma\,T}\Bigr\}\Bigr\},}
+with $\hat\pi$ the summed asymptotic variance of the entries of $S$, $\hat\rho$ its
+covariance with the target's error and $\hat\gamma = \lVert F - S\rVert_F^2$.
+
+\paragraph{Blend} $\hat\Sigma = a\,\hat\Sigma_{\text{EWMA}}(H) + (1-a)\,\hat\Sigma_{\text{LW}}$,
+with $a=0.6$, $H=60$ by default.
+
+\paragraph{Multi-speed mix} One half-life must trade reaction against stability; a
+mixture need not. The portfolio default is
+\eqn{\hat\Sigma_{\text{mix}} = 0.8\,\hat\Sigma_{\text{EWMA}}(5) + 0.1\,\hat\Sigma_{\text{EWMA}}(63)
++ 0.1\,\hat\Sigma_{\text{EWMA}}(252),}
+which doubles within two days of a shock and comes halfway back within a month.
+Measured on 54 large caps from 2017 at a 21-day horizon, it beat each portfolio's own
+EWMA volatility on daily loss in 42 of 43 long portfolios and spreads; a 42-day single
+half-life did so in 4.
+
+\paragraph{Positive semi-definiteness} Where the smallest eigenvalue is negative,
+eigenvalues are clipped at $10^{-8}\lambda_{\max}$, the matrix is reconstructed and
+rescaled so that the diagonal returns to the original variances; the repair is
+flagged.
+
+\lineage{Derived.}
+{\tbl{fact\_factor\_return} (\code{ret\_orth} when \tbl{dim\_model\_spec.orthogonalized},
+else \code{ret\_excess}) over the trailing 504 rows of \tbl{ref\_calendar}.}
+{Recomputed per forecast and not persisted; \tbl{fact\_factor\_cov} and
+\tbl{fact\_factor\_cov\_meta} (\code{method, cov\_value, corr\_value,
+shrink\_intensity, blend\_weight, min\_eigenvalue, condition\_number, is\_psd,
+psd\_repaired, pc1\_share}) are provided by the schema and currently empty. The
+matrix page computes it on request: \code{POST /api/matrix}, \code{/api/matrix/pca}.}
+{\code{core/covariance.py: sample\_covariance, ewma\_covariance, ledoit\_wolf,
+blended, estimate, nearest\_psd}; \code{pipeline/run\_risk.py: factor\_covariance};
+\code{pipeline/run\_portfolio.py: COV\_MIX}.}
+
+% =====================================================================
+\section{Specific risk}
+\label{sec:specific}
+
+Two estimates are available. The in-sample estimate is the loading window's residual
+variance, $\sigma^{\text{in}\,2}_\varepsilon$. The out-of-sample estimate tracks the
+one-day-ahead residuals of the betas in force, $e_s = x_{i,s} - \hat\beta_{\tau(s)}^{\prime}F_s$
+for $s>\tau(s)$, each corrected for the estimation noise of the betas it was made
+with --- $\mathbb{E}[e_s^2] = \sigma^2_\varepsilon + F_s^{\prime}V F_s$:
+
+\eqn{\hat\sigma^{2,\text{oos}}_{\varepsilon,t} = 252\cdot\mathrm{EWMA}_{H_\varepsilon}\bigl[e_s^2 - F_s^{\prime}V_{\tau(s)}F_s\bigr]_{s\le t},
+\qquad H_\varepsilon = 63 .}
+
+Either is floored:
+
+\eqn{\sigma^2_{\varepsilon} = \max\bigl\{\sigma^2_{\text{floor}},\ \hat\sigma^2_\varepsilon\bigr\},
+\qquad \sigma_{\text{floor}} = 2\%\ \text{p.a.}}
+
+The floor is the model's structural admission that it cannot see every risk; without
+it an optimiser would load on an instrument whose risk only looks tiny. An earlier
+shrinkage toward a peer median, taken over future windows and unrelated securities,
+was removed in October 2026.
+
+\lineage{Derived.}
+{\tbl{fact\_regression\_meta.resid\_vol\_ann} (in-sample); \tbl{fact\_input\_return},
+\tbl{fact\_factor\_return}, \tbl{fact\_loading}, \tbl{fact\_loading\_cov}
+(out-of-sample).}
+{\tbl{fact\_risk\_forecast.sigma\_specific\_ann}; \tbl{fact\_specific\_risk} is
+provided by the schema and currently empty.}
+{\code{pipeline/run\_risk.py: oos\_specific\_variance, SPECIFIC\_FLOOR\_ANN}.}
+
+% =====================================================================
+\section{The risk forecast}
+\label{sec:forecast}
+
+\subsection{Daily volatility}
+
+A forecast dated $t$ uses the latest loading window ending at or before $t$,
+$\tau(t)$, and a covariance estimated on returns up to $t$. With
+$\hat\beta = \hat\beta_{\tau(t)}$ restricted to the usable factors:
+
+\eqn{\hat\sigma^2_t \;=\; \underbrace{\max\Bigl\{0,\ \hat\beta^{\prime}\hat\Sigma_{F,t}\hat\beta
+\;-\; \mathbb{1}_{\text{debias}}\operatorname{tr}\bigl(\hat\Sigma_{F,t}V_{\tau}\bigr)\Bigr\}}_{\hat\sigma^2_{F,t}}
+\;+\; \sigma^2_{\varepsilon,t}.
+\label{eq:forecast}}
+
+The trace term removes the estimation noise of the betas:
+$\mathbb{E}[\hat\beta^{\prime}\Sigma\hat\beta] = \beta^{\prime}\Sigma\beta +
+\operatorname{tr}(\Sigma V)$, which on five single stocks was 9--16\% of their
+systematic variance. For a Dimson design the daily systematic variance is
+$\sum_\ell \hat\beta^{(\ell)\prime}\hat\Sigma_F\hat\beta^{(\ell)}$ --- each lag block
+is exposed to a different, nearly uncorrelated day --- while the collapsed beta
+belongs to the $h$-day forecast. The factor share is
+$\hat\sigma^2_{F,t}/\hat\sigma^2_t$.
+
+With \code{refresh = 'window'} one forecast is issued per loading window and held;
+with \code{refresh = 'daily'} the covariance and specific risk are re-estimated every
+day with the betas held, which the methodology review found to be the largest single
+improvement.
+
+\lineage{Derived.}
+{\tbl{fact\_loading}, \tbl{fact\_loading\_cov}, \tbl{fact\_regression\_meta}
+(\code{resid\_vol\_ann}, \code{condition\_number}, \code{max\_vif}),
+\tbl{fact\_factor\_return}, \tbl{fact\_input\_return}.}
+{\tbl{fact\_risk\_forecast}\code{(spec\_id, instrument\_id, as\_of\_date,
+horizon\_days, cov\_method, sigma\_pred\_ann, sigma\_factor\_ann,
+sigma\_specific\_ann, factor\_risk\_share, n\_factors, betas\_window\_end)};
+\code{cov\_method} holds the covariance method or the label
+\code{agent:<hash>} of a full risk assembly.}
+{\code{core/covariance.py: predicted\_volatility, beta\_noise\_variance};
+\code{pipeline/run\_risk.py: forecast, dimson\_daily\_variance, RiskSpec}.}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{risk-forecast}
+\caption{AAPL: daily-refreshed forecast $\hat\sigma_t$ against the realised
+volatility of the next 21 days and the stock's own EWMA volatility (top), and the
+factor share of predicted variance (bottom). Before 2010 only three to six of the
+template's twenty factors meet the 90\% coverage rule on a 504-day window, so the
+forecast is almost entirely specific risk. Source: \tbl{fact\_risk\_forecast}
+(\code{cov\_method = 'agent:6dbf53b63a'}, $h=21$).}
+\label{fig:forecast}
+\end{figure}
+
+\subsection{The $h$-day forecast}
+\label{sec:horizon}
+
+Two effects separate the variance of an $h$-day return from $h$ times a daily one.
+
+\paragraph{Lead-lag} Factors closing at different times put one day's shock into two
+days' returns. The variance of an $h$-day sum is exactly
+$h\bigl[\Gamma_0 + \sum_{l=1}^{h-1}(1-l/h)(\Gamma_l+\Gamma_l^{\prime})\bigr]$, and
+the per-day $h$-day factor covariance truncated at $L$ lags is
+
+\eqn{\hat\Sigma^{(h)}_F = \hat\Sigma_F + \sum_{l=1}^{L}\Bigl(1-\frac{l}{h}\Bigr)
+\bigl(\hat\Gamma_l+\hat\Gamma_l^{\prime}\bigr),\qquad
+\hat\Gamma_l = \widehat{\mathbb{E}}\bigl[(F_t-\mu)(F_{t-l}-\mu)^{\prime}\bigr],}
+
+with $\hat\Gamma_l$ weighted as the covariance method weights its own sample,
+estimated only on pairs of complete adjacent days, and the sum repaired to positive
+semi-definite. $L$ (\code{nw\_lags}) is chosen by the model agent.
+
+\paragraph{Mean reversion} A variance shock rarely lasts the horizon. If a shock decays
+as $\phi^j$, $\phi = 0.5^{1/H_r}$, the expected average variance over the next $h$
+days is a fraction $g$ of today's distance from the long-run level:
+
+\eqn{\hat\sigma^{2,(h)} = \mathrm{LR} + g(h)\bigl(\text{spot} - \mathrm{LR}\bigr),\qquad
+g(h) = \frac{1-\phi^h}{h(1-\phi)} .
+\label{eq:revert}}
+
+The factor covariance reverts toward the Ledoit-Wolf matrix of the same window and
+the out-of-sample specific variance toward the in-sample one. With the portfolio
+default $H_r = 63$, $g = 0.90$ at 21 days and $0.72$ at 63 (Figure~\ref{fig:revert}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{risk-reversion}
+\caption{The share $g(h)$ of the spot-to-long-run gap an $h$-day forecast keeps,
+equation \eqref{eq:revert}, for four reversion half-lives.}
+\label{fig:revert}
+\end{figure}
+
+\lineage{Derived.}
+{As for the daily forecast.}
+{\tbl{fact\_risk\_forecast.sigma\_horizon\_ann} (per day, annualised; computed on grid
+rows and the last row).}
+{\code{core/covariance.py: lead\_lag\_term, lagged\_autocovariance,
+horizon\_covariance, reversion\_weight, revert\_to\_long\_run};
+\code{pipeline/run\_risk.py: horizon\_factor\_covariance}.}
+
+\subsection{Value at risk and expected shortfall}
+
+The one-day VaR and ES as positive losses, with $\sigma^{d}_t = \hat\sigma_t/\sqrt{252}$
+and either a normal or a unit-variance Student $t$ with $\nu$ degrees of freedom:
+
+\eqn{\mathrm{VaR}_\alpha = \lvert q_{1-\alpha}\rvert\,\sigma^{d}_t,\qquad
+q^{t}_{1-\alpha} = t_\nu^{-1}(1-\alpha)\sqrt{\tfrac{\nu-2}{\nu}},}
+\eqn{\mathrm{ES}^{N}_{\alpha} = \frac{\varphi\bigl(\Phi^{-1}(1-\alpha)\bigr)}{1-\alpha}\sigma^{d}_t,\qquad
+\mathrm{ES}^{t}_{\alpha} = \frac{f_\nu(q)\,(\nu+q^2)}{(\nu-1)(1-\alpha)}\sqrt{\tfrac{\nu-2}{\nu}}\;\sigma^{d}_t,\quad q = t^{-1}_\nu(1-\alpha).}
+
+$\nu$ is the maximum-likelihood estimate, bounded to $[3,30]$, on the trailing 756
+returns standardised by their own lagged EWMA volatility, so the tail fitted is what
+remains after volatility timing.
+
+\lineage{Derived.}
+{\tbl{fact\_input\_return} (for $\nu$), the forecast above.}
+{\tbl{fact\_risk\_forecast}\code{(var95\_pred, var99\_pred, es97\_5\_pred, t\_df)}.}
+{\code{core/risk.py: value\_at\_risk, expected\_shortfall, estimate\_t\_df};
+\code{pipeline/run\_risk.py: t\_df\_path}.}
+
+\subsection{Naive benchmarks}
+
+A calibrated forecast that is no better than a naive one has not earned its factors.
+Two are issued for every date, both causal:
+
+\eqn{\hat\sigma^{\text{own}\,2}_t = 252\bigl[\lambda\hat\sigma^{d\,2}_{t-1} + (1-\lambda)r_t^2\bigr],\quad \lambda = 0.5^{1/21},}
+
+zero-mean and initialised at the mean square of the first 60 returns; and a one-factor
+CAPM on the global equity factor,
+$\hat\sigma^{\text{CAPM}\,2}_t = \hat b_t^2\,\hat\sigma^2_{m,t} + \hat\sigma^2_{u,t}$,
+with $\hat b_t$ the rolling 252-day beta and both variances EWMA with half-life 60 on
+the market and on the residual $r_t - \hat b_{t-1}m_t$.
+
+\lineage{Derived.}
+{\tbl{fact\_input\_return}; \tbl{fact\_factor\_return} (\code{eq\_global}).}
+{\tbl{fact\_risk\_forecast}\code{(sigma\_own\_ewma\_ann, sigma\_capm\_ann)}.}
+{\code{core/risk.py: ewma\_volatility}; \code{pipeline/run\_risk.py:
+benchmark\_forecasts, BENCHMARK\_HALFLIFE, CAPM\_WINDOW}.}
+
+\subsection{The reliability gate}
+\label{sec:reliability}
+
+A window whose design is near-singular produces betas that explode in offsetting
+pairs. Such forecasts are stored, flagged and excluded from scoring:
+
+\eqn{\text{reliable}_t \iff \kappa_{\tau(t)} \le 200\ \ \wedge\ \
+\bigl(\neg\,\text{orthogonalised}\ \vee\ \max_j\mathrm{VIF}_{j,\tau(t)} \le 100\bigr).}
+
+The VIF limit applies only to the orthogonalised panel: on the raw panel
+\code{eq\_us} on the other factors has $R^2\approx0.9998$ by construction, and the rule
+would reject the panel rather than a window.
+
+\lineage{Derived.}
+{\tbl{fact\_regression\_meta}\code{(condition\_number, max\_vif)}.}
+{\tbl{fact\_risk\_forecast}\code{(condition\_number, max\_vif, is\_reliable,
+unreliable\_reason)}; excluded count in \tbl{fact\_risk\_backtest.n\_excluded}.}
+{\code{pipeline/run\_risk.py: reliability, MAX\_CONDITION\_NUMBER, MAX\_VIF}.}
+
+\subsection{Risk attribution}
+
+Volatility is homogeneous of degree one in the exposures, so by Euler's theorem the
+contributions add up exactly:
+
+\eqn{\mathrm{RC}_j = \hat\beta_j\frac{(\hat\Sigma_F\hat\beta)_j}{\hat\sigma},\qquad
+\sum_j \mathrm{RC}_j + \frac{\sigma^2_\varepsilon}{\hat\sigma} = \hat\sigma .}
+
+Block contributions sum the factors of a block; the \emph{standalone} risk of a block
+is $\sqrt{\beta_b^{\prime}\Sigma_{bb}\beta_b}$ and does not add up (the gap is the
+diversification across blocks); the block-by-block variance matrix
+$M_{bc} = \beta_b^{\prime}\Sigma_{bc}\beta_c$ has row sums equal to each block's
+contribution times $\hat\sigma$.
+
+\lineage{Derived.}
+{\tbl{fact\_loading}, \tbl{fact\_factor\_return}, \tbl{fact\_regression\_meta}.}
+{Not persisted (\tbl{fact\_risk\_contribution} exists and is empty); computed by
+\code{GET /api/risk/decomposition/\{spec\_id\}/\{instrument\_id\}} and
+\code{POST /api/matrix/blocks}.}
+{\code{core/attribution.py: attribute, block\_structure};
+\code{core/covariance.py: risk\_contributions}.}
+
+% =====================================================================
+\section{Validation}
+\label{sec:validation}
+
+\subsection{Alignment}
+
+For a forecast at $t$ the outcome is the realised volatility of the next $h$ days,
+constructed by an explicit forward shift:
+
+\eqn{\sigma^{\text{real}}_t = \sqrt{252}\;\operatorname{sd}\bigl(r_{t+1},\dots,r_{t+h}\bigr),}
+
+defined when at least $\max(2,\lfloor h/2\rfloor)$ of the days are observed. The
+\emph{forecast in force} on day $t$ is the latest forecast issued before $t$
+(forward-filled and shifted by one day), which is what an analyst would have had.
+Monthly statistics use the grid rows --- one per loading window --- and daily
+statistics the forecast in force.
+
+\lineage{Derived.}
+{\tbl{fact\_input\_return.ret\_log}.}
+{\tbl{fact\_risk\_forecast}\code{(sigma\_realized\_ann, bias\_ratio)} with
+$\text{bias\_ratio} = \sigma^{\text{real}}_t/\hat\sigma_t$.}
+{\code{core/risk.py: forward\_realized, centred\_realized};
+\code{pipeline/run\_risk.py: daily\_predicted\_series}.}
+
+\subsection{Bias}
+
+Three statistics, all with target 1. The mean and median of the ratio
+$\sigma^{\text{real}}_t/\hat\sigma_t$ (intuitive, right-skewed); the standard deviation
+of daily returns over the forecast in force,
+$z_t = r_t\big/\bigl(\hat\sigma_{t-1}/\sqrt{252}\bigr)$, with its kurtosis; and the
+Barra bias statistic on non-overlapping $h$-day returns $R^{(h)}_t$ against the
+$h$-day forecast,
+
+\eqn{b = \operatorname{sd}\Bigl(\frac{R^{(h)}_t}{\hat\sigma^{(h)}_t\sqrt{h/252}}\Bigr),\qquad
+\text{calibrated if } \lvert b - 1\rvert \le \sqrt{2/n} .}
+
+\lineage{Derived.}
+{\tbl{fact\_risk\_forecast}, \tbl{fact\_input\_return}.}
+{\tbl{fact\_risk\_backtest}\code{(mean\_bias, median\_bias, z\_std, z\_kurtosis,
+bias\_stat)}.}
+{\code{core/risk.py: bias\_statistics, standardized\_returns};
+\code{pipeline/run\_risk.py: backtest}.}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{risk-standardised}
+\caption{AAPL daily returns divided by the forecast in force, against the standard
+normal and the unit-variance Student $t$ at the median fitted $\nu$. Source:
+\tbl{fact\_input\_return}, \tbl{fact\_risk\_forecast}.}
+\label{fig:z}
+\end{figure}
+
+\subsection{Mincer-Zarnowitz}
+
+Realised variance on predicted variance, on the grid rows,
+
+\eqn{\bigl(\sigma^{\text{real}}_t\bigr)^2 = a + b\,\hat\sigma_t^2 + u_t,\qquad
+H_0: (a,b)=(0,1),\quad W = (\hat\theta-\theta_0)^{\prime}\hat V_{\text{HAC}}^{-1}(\hat\theta-\theta_0)\sim\chi^2_2,}
+
+with Newey-West errors whose lag count is the larger of the automatic rule and the
+overlap of the outcome windows, $\lceil h/\text{step}\rceil - 1$. A slope below one is
+partly mechanical when volatility moves faster than the horizon: with a perfect
+point-in-time forecast and 21-day regimes the slope is 0.50.
+
+\lineage{Derived.}
+{\tbl{fact\_risk\_forecast}\code{(sigma\_pred\_ann, sigma\_realized\_ann)}.}
+{\tbl{fact\_risk\_backtest}\code{(mz\_alpha, mz\_beta, mz\_alpha\_p, mz\_beta\_p,
+mz\_joint\_p, mz\_r2, mz\_hac\_lags)}.}
+{\code{core/risk.py: mincer\_zarnowitz, overlap\_hac\_lags}.}
+
+\subsection{VaR coverage}
+
+With $I_t = \mathbb{1}\{r_t < -\mathrm{VaR}_{\alpha,t-1}\}$, $x=\sum I_t$ exceptions
+in $T$ days and $p = 1-\alpha$, the Kupiec proportion-of-failures test
+\citep{kupiec1995},
+
+\eqn{\mathrm{LR}_{\text{POF}} = -2\Bigl[(T-x)\ln(1-p) + x\ln p - (T-x)\ln\bigl(1-\tfrac{x}{T}\bigr) - x\ln\tfrac{x}{T}\Bigr]\sim\chi^2_1,}
+
+falls back to an exact binomial probability at $x\in\{0,T\}$. The Christoffersen test
+\citep{christoffersen1998} adds independence: with $n_{ij}$ transitions from state
+$i$ to $j$ and $\pi_{ij} = n_{ij}/\sum_j n_{ij}$,
+
+\eqn{\mathrm{LR}_{\text{IND}} = -2\ln\frac{(1-\pi)^{n_{00}+n_{10}}\pi^{n_{01}+n_{11}}}
+{(1-\pi_{01})^{n_{00}}\pi_{01}^{n_{01}}(1-\pi_{11})^{n_{10}}\pi_{11}^{n_{11}}},\qquad
+\mathrm{LR}_{\text{CC}} = \mathrm{LR}_{\text{POF}} + \mathrm{LR}_{\text{IND}}\sim\chi^2_2 .}
+
+\lineage{Derived.}
+{\tbl{fact\_input\_return}; the forecast in force and \code{t\_df}.}
+{\tbl{fact\_risk\_backtest}\code{(exceptions\_95, expected\_95, kupiec\_stat\_95,
+kupiec\_p\_95, christoffersen\_stat\_95, christoffersen\_p\_95}, the same at 99\%,
+\code{var\_dist)}.}
+{\code{core/risk.py: kupiec\_pof, christoffersen, coverage\_test}.}
+
+\subsection{Loss against the benchmarks}
+
+QLIKE ranks variance forecasts consistently when the realised variance is a noisy
+proxy \citep{patton2011}. On the grid, against the $h$-day realised volatility, and
+day by day against the squared return (dropping the term that does not depend on the
+forecast):
+
+\eqn{L^{\text{grid}}_t = x_t - \ln x_t - 1,\qquad x_t = \frac{(\sigma^{\text{real}}_t)^2}{\hat\sigma_t^2},}
+\eqn{L^{\text{daily}}_t = \frac{r_t^2}{s_t^2} + \ln s_t^2,\qquad s_t^2 = \frac{\hat\sigma_{t-1}^2}{252},}
+\eqn{L^{(h)}_t = \frac{\bigl(R^{(h)}_t\bigr)^2}{v_t} + \ln v_t,\qquad v_t = \frac{h\,\bigl(\hat\sigma^{(h)}_t\bigr)^2}{252}.}
+
+Each is compared with the same loss of the own-EWMA (and on the grid the CAPM)
+forecast by a Diebold-Mariano test on $d_t = L^{\text{model}}_t - L^{\text{bench}}_t$
+with a Bartlett long-run variance:
+
+\eqn{\mathrm{DM} = \frac{\bar d}{\sqrt{\hat\lambda/n}},\qquad
+\hat\lambda = \hat\gamma_0 + 2\sum_{k=1}^{L}\Bigl(1-\frac{k}{L+1}\Bigr)\hat\gamma_k,}
+
+a negative statistic meaning the model is better.
+
+\lineage{Derived.}
+{\tbl{fact\_risk\_forecast}\code{(sigma\_pred\_ann, sigma\_horizon\_ann,
+sigma\_own\_ewma\_ann, sigma\_capm\_ann, sigma\_realized\_ann)},
+\tbl{fact\_input\_return}.}
+{\tbl{fact\_risk\_backtest}\code{(qlike, qlike\_own\_ewma, qlike\_capm, dm\_t\_own\_ewma,
+dm\_p\_own\_ewma, dm\_t\_capm, dm\_p\_capm, daily\_loss, daily\_loss\_own\_ewma,
+dm\_t\_daily\_own\_ewma, dm\_p\_daily\_own\_ewma, horizon\_loss,
+horizon\_loss\_own\_ewma, dm\_t\_horizon\_own\_ewma, dm\_p\_horizon\_own\_ewma,
+nw\_lags)}; \code{scope} separates the full history (\code{'full'}) from the agent's
+held-out span (\code{'test'}).}
+{\code{core/risk.py: qlike, diebold\_mariano}; \code{pipeline/run\_risk.py:
+daily\_loss, in\_force\_losses, horizon\_losses, backtest, write}.}
+
+\subsection{A worked example}
+
+Table~\ref{tab:aapl} scores the forecast of Figure~\ref{fig:forecast}. The forecast is
+calibrated on average and on the held-out span, cannot be told apart from the stock's
+own EWMA volatility on any loss, and its 99\% Student-$t$ VaR is breached too often
+over the full history. The 95\% breaches cluster (Christoffersen $p<0.01$), which is
+the signature of a forecast that adjusts more slowly than volatility moves.
+
+\begin{table}[htbp]
+\centering
+\caption{Backtest of the AAPL model-agent forecast, 21-day horizon, Student-$t$ VaR.
+Source: \tbl{fact\_risk\_backtest}, \code{spec\_id e2782dda\dots}, \code{cov\_method
+agent:6dbf53b63a}.}
+\label{tab:aapl}
+\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+ & \textbf{Full, 2005--2026} & \textbf{Held-out, 2023-07 to 2026-07} \\
+\midrule
+Grid forecasts scored & 248 & 36 \\
+Bias statistic $b$ (band) & 1.042 ($\pm0.090$) & 1.073 ($\pm0.236$) \\
+sd of $z_t$, excess kurtosis & 1.044, 3.7 & 1.094, 5.7 \\
+Mincer-Zarnowitz $b$, joint $p$, $R^2$ & 0.731, 0.162, 0.207 & 0.186, $<0.001$, 0.015 \\
+QLIKE vs own EWMA (DM $p$) & 0.288 vs 0.290 (0.81) & 0.375 vs 0.364 (0.70) \\
+Daily loss vs own EWMA (DM $p$) & $-6.988$ vs $-7.001$ (0.29) & $-7.218$ vs $-7.271$ (0.30) \\
+95\% exceptions / expected (Kupiec $p$) & 289 / 261.4 (0.084) & 47 / 37.7 (0.13) \\
+99\% exceptions / expected (Kupiec $p$) & 68 / 52.3 (0.037) & 12 / 7.5 (0.13) \\
+Christoffersen $p$, 95\% / 99\% & $<0.001$ / 0.112 & 0.002 / 0.130 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% =====================================================================
+\section{Portfolio-level validation}
+\label{sec:portfolio}
+
+A single security's total volatility cannot tell a right factor covariance from wrong
+one hidden by specific risk; portfolios can. For weights $w$ over stocks with betas
+$B_t$ held from each stock's latest window,
+
+\eqn{\hat\sigma^2_{p,t} = w^{\prime}B_t\hat\Sigma_{F,t}B_t^{\prime}w
+- \sum_i w_i^2\operatorname{tr}\bigl(\hat\Sigma_{F,t}V_{i,t}\bigr)
++ \sum_i w_i^2\,\hat\sigma^2_{\varepsilon,i,t},}
+
+with $\hat\Sigma_{F,t}$ a causal EWMA over pairs of observed factors. Five families
+are scored over 54 US large caps from 2017: the equal-weighted market, eleven sector
+baskets, eleven within-sector pairs, eleven cross-sector spreads and twenty random
+baskets. Out-of-sample residuals
+$e_{i,t+1} = r_{i,t+1} - \hat b_{i,t}^{\prime}f_{t+1}$ are summarised by their mean
+pairwise correlation within and across sectors and by the variance share of their
+first principal component.
+
+\input{portfolio-validation}
+
+Without sector factors two stocks' residuals in one sector correlate $+0.22$, the
+model treats that as diversifiable, and the portfolios fail in the predicted
+directions; with each stock's own sector factor the residual correlation is $-0.01$
+and the within-sector pairs are calibrated in every case.
+
+\lineage{Warehouse \code{fact\_prices\_us} (54 stocks, mirrored on demand).}
+{\tbl{fact\_input\_return}, \tbl{fact\_factor\_return}, \tbl{ref\_security.sector}.}
+{\tbl{fact\_portfolio\_backtest}\code{(run\_id, config, portfolio, family, n\_names,
+horizon\_days, metrics JSONB)}; the Risk Lens portfolio view is computed on request
+(\code{POST /api/portfolio/run}) and not persisted.}
+{\code{pipeline/run\_portfolio.py: run, assemble, CONFIGS};
+\code{pipeline/portfolio\_risk.py: run, presets}.}
+
+% =====================================================================
+\section{Choosing the specification: the model agent}
+\label{sec:agent}
+
+The specification of a security is chosen by a model agent rather than set by hand.
+A language model proposes which candidates to try and when to stop; every number is
+computed in code. The protocol is built to keep search bias out of the verdict
+(Figure~\ref{fig:agent}).
+
+\begin{enumerate}
+\item \textbf{Spans.} The forecast dates form a monthly grid; the last 36 grid dates
+  (or 30\%, never fewer than 24) are the test span. The evaluator sees data ending the
+  day before the test span; validation dates whose outcome window would overlap it
+  are embargoed.
+\item \textbf{Confidence set.} The Hansen-Lunde-Nason model confidence set at 90\%,
+  by moving-block bootstrap of the daily QLIKE of the forecast in force (or the
+  $h$-day loss, or both), keeps every candidate that cannot be told apart from the
+  best.
+\item \textbf{Calibration screen.} Within the set, only candidates with
+  $\lvert b-1\rvert\le\sqrt{2/n}$ and Kupiec not rejected at 95\% and 99\% are
+  eligible when any are.
+\item \textbf{Parsimony.} The candidate with the fewest effective parameters wins
+  (design width, or $\operatorname{tr}$ of the hat matrix for ridge), ties broken on
+  loss; the stock's own sector factor is not charged.
+\item \textbf{Horizon settings.} The lead-lag count and reversion half-life are chosen
+  after the search as the fewest lags (slowest reversion) whose validation $h$-day
+  loss is within one standard error of the best.
+\item \textbf{Test.} The test span is opened once, for the chosen model, and gives
+  the verdict (\code{PASS}, \code{PASS\_WITH\_CAVEATS}, \code{FAIL}).
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=4mm and 5mm]
+\node[job] (p) {profile}; \node[job,right=of p] (s) {seed};
+\node[job,right=of s] (e) {evaluate\\[-1pt]\scriptsize validation span};
+\node[job,right=of e] (sel) {select\\[-1pt]\scriptsize MCS 90\%};
+\node[gate,below=6mm of sel] (pr) {propose};
+\node[job,below=13mm of e] (fin) {finalize};
+\node[job,left=of fin] (hz) {horizon\\[-1pt]\scriptsize \code{nw\_lags}, reversion};
+\node[job,left=of hz] (ft) {final test\\[-1pt]\scriptsize held-out span};
+\node[res,below=6mm of ft] (v) {verdict};
+\node[store,right=of v,minimum width=46mm] (st) {persist: \tbl{agent\_run}, \tbl{agent\_candidate},\\[-1pt]\tbl{agent\_step}, spec, loadings, forecasts};
+\draw[flow] (p)--(s); \draw[flow] (s)--(e); \draw[flow] (e)--(sel); \draw[flow] (sel)--(pr);
+\draw[flow] (pr.west) -| node[pos=0.25,above,fc]{continue} (e.south);
+\draw[flow] (pr.south) |- node[pos=0.7,below,fc]{stop} (fin.east);
+\draw[flow] (fin)--(hz); \draw[flow] (hz)--(ft); \draw[flow] (ft)--(v); \draw[dflow] (v)--(st);
+\end{tikzpicture}
+\caption{The model agent as a state machine (\code{backend/agent/graph.py}).}
+\label{fig:agent}
+\end{figure}
+
+\lineage{DeepSeek (proposals only, optional; a rule-based critic otherwise).}
+{\tbl{fact\_input\_return}, \tbl{fact\_factor\_return}, earlier runs of the same
+security (pooling).}
+{\tbl{agent\_run}\code{(instrument\_id, horizon\_days, validation\_start/end,
+test\_start/end, chosen\_candidate, spec\_id, cov\_method, risk\_spec, verdict, gates,
+test\_metrics, llm\_model)}; \tbl{agent\_candidate}\code{(round, origin, estimation,
+risk, spec\_hash, metrics, complexity, in\_mcs, mcs\_p, status)};
+\tbl{agent\_step}\code{(seq, node, message, payload)}; the chosen model's
+\tbl{dim\_model\_spec}, \tbl{fact\_loading}, \tbl{fact\_risk\_forecast} with
+\code{cov\_method = 'agent:<hash>'} and \tbl{fact\_risk\_backtest} with
+\code{scope} \code{'full'} and \code{'test'}.}
+{\code{backend/agent/graph.py, evaluate.py, space.py, critic.py};
+\code{core/selection.py}; \code{POST /api/agent/run}.}
+
+% =====================================================================
+\section{Limits}
+\label{sec:limits}
+
+\begin{description}[leftmargin=1.4em,style=nextline,itemsep=0.35ex]
+\item[Only realised risk is visible.] Derivatives, concentration and tail positions
+  that have not yet moved are invisible to a return-based model; hence the specific
+  floor.
+\item[Style proxies are long-only funds.] Quality (0.14) and low volatility (0.20)
+  correlate weakly with their academic counterparts and should not be leaned on.
+\item[FX carry is an approximation.] Policy-rate differentials in place of forward
+  points, with a residual yen dependence of $+0.16$.
+\item[Short histories.] Style factors begin in 2011--2013 and \code{liq\_funding} in
+  2018; early windows use few factors (Figure~\ref{fig:forecast}).
+\item[Breach clustering.] Christoffersen rejects at 95\% for most single stocks: a
+  covariance that adapts within days still lags a volatility spike.
+\item[Persisted covariances.] $\Sigma_F$, specific risk and contributions are
+  recomputed on request; their tables exist but are not populated, so a forecast's
+  matrix is reproducible from its \code{spec\_id} and the factor panel, not read back.
+\item[Shared database.] Branches and the main checkout share one database; migrations
+  are additive, and a factor rebuild from an old branch can revert newer
+  constructions.
+\end{description}
+
+% =====================================================================
+\appendix
+\section{Lineage index}
+\label{app:lineage}
+
+\begingroup\small
+\setlength{\LTleft}{0pt}\setlength{\LTright}{0pt}
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.30\textwidth}>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.28\textwidth}@{}}
+\toprule
+\textbf{Quantity} & \textbf{Stored in} & \textbf{Origin} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Quantity} & \textbf{Stored in} & \textbf{Origin} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+Instrument log return $r_{i,t}$ & \tbl{fact\_input\_return.ret\_log} & warehouse, Yahoo \\
+Close, adjusted close & \tbl{fact\_input\_return.close, adj\_close} & warehouse, Yahoo \\
+Level series (yields, spreads, rates) & \tbl{fact\_input\_level.value} & FRED, ALFRED, ECB, MoF, BoJ, NY Fed \\
+Level metadata and transform & \tbl{ref\_level\_series} & seed \\
+Instrument master, liveness & \tbl{ref\_instrument} & seed, \code{refresh\_coverage} \\
+Security catalogue & \tbl{ref\_security} & warehouse \\
+Trading calendar & \tbl{ref\_calendar} & derived \\
+FX coverage & \tbl{ref\_fx\_coverage} & derived \\
+Warehouse FX rates & \tbl{fact\_input\_fx.usd\_per\_unit} & warehouse \\
+Reference factors & \tbl{fact\_reference\_factor} & Fama-French, AQR \\
+Factor definition & \tbl{ref\_factor.construction} & \code{factor\_defs.py} \\
+Raw factor return $f_t$ & \tbl{fact\_factor\_return.ret\_excess} & derived \\
+Orthogonalised factor $\tilde f_t$ & \tbl{fact\_factor\_return.ret\_orth} & derived \\
+Stationarity statistics, verdict & \tbl{fact\_series\_diagnostics} & derived \\
+Integrity checks & \tbl{etl\_item\_state} (\code{check:*}) & derived \\
+Specification & \tbl{dim\_model\_spec} & request, agent \\
+$\hat\beta$, se, $t$, $p$, VIF & \tbl{fact\_loading} & derived \\
+Beta covariance $V$ & \tbl{fact\_loading\_cov.cov} & derived \\
+$R^2$, $\bar R^2$, $F$, DW, $\kappa$, residual vol & \tbl{fact\_regression\_meta} & derived \\
+Beta stability $d_{L_1}$, $\rho_\beta$, $\lvert C\rvert$ & \tbl{fact\_regression\_meta.beta\_shift\_l1, beta\_corr\_prev, beta\_overlap} & derived \\
+Quality score & \tbl{v\_regression\_quality.score} & derived \\
+$\hat\Sigma_F$ & recomputed; \tbl{fact\_factor\_cov} (empty) & derived \\
+Specific volatility & \tbl{fact\_risk\_forecast.sigma\_specific\_ann} & derived \\
+Daily, factor, $h$-day volatility & \tbl{fact\_risk\_forecast.sigma\_pred\_ann, sigma\_factor\_ann, sigma\_horizon\_ann} & derived \\
+Factor share & \tbl{fact\_risk\_forecast.factor\_risk\_share} & derived \\
+VaR, ES, $\nu$ & \tbl{fact\_risk\_forecast.var95\_pred, var99\_pred, es97\_5\_pred, t\_df} & derived \\
+Benchmarks & \tbl{fact\_risk\_forecast.sigma\_own\_ewma\_ann, sigma\_capm\_ann} & derived \\
+Reliability & \tbl{fact\_risk\_forecast.is\_reliable, unreliable\_reason} & derived \\
+Realised volatility, ratio & \tbl{fact\_risk\_forecast.sigma\_realized\_ann, bias\_ratio} & derived \\
+Bias statistics & \tbl{fact\_risk\_backtest.bias\_stat, z\_std, mean\_bias} & derived \\
+Mincer-Zarnowitz & \tbl{fact\_risk\_backtest.mz\_*} & derived \\
+Kupiec, Christoffersen & \tbl{fact\_risk\_backtest.kupiec\_*, christoffersen\_*} & derived \\
+QLIKE, DM & \tbl{fact\_risk\_backtest.qlike*, daily\_loss*, horizon\_loss*, dm\_*} & derived \\
+Risk contributions & API only (\tbl{fact\_risk\_contribution} empty) & derived \\
+Portfolio backtest & \tbl{fact\_portfolio\_backtest.metrics} & derived \\
+Agent run, candidates, trace & \tbl{agent\_run}, \tbl{agent\_candidate}, \tbl{agent\_step} & derived, DeepSeek \\
+\end{longtable}
+\endgroup
+
+\newpage
+\section{Factor registry}
+\label{app:registry}
+
+The forty core factors, their block, their hierarchy level and the factors each is
+residualised against. A factor's targets are always at a lower level, so the
+hierarchy is acyclic and the panel is built in one pass.
+
+\input{registry-table}
+
+% Generated from the factor registry by scripts/render_formula_appendix.py;
+% it opens with \section{Factor construction formulas}\label{app:formulas}.
+\input{factor-formulas}
+
+% =====================================================================
+\newpage
+\begin{thebibliography}{99}
+\small
+\bibitem[Christoffersen(1998)]{christoffersen1998}
+Christoffersen, P. (1998). Evaluating interval forecasts.
+\emph{International Economic Review} 39(4), 841--862.
+
+\bibitem[Diebold and Mariano(1995)]{diebold1995}
+Diebold, F., Mariano, R. (1995). Comparing predictive accuracy.
+\emph{Journal of Business \& Economic Statistics} 13(3), 253--263.
+
+\bibitem[Dimson(1979)]{dimson1979}
+Dimson, E. (1979). Risk measurement when shares are subject to infrequent trading.
+\emph{Journal of Financial Economics} 7(2), 197--226.
+
+\bibitem[Hansen et al.(2011)]{hansen2011}
+Hansen, P., Lunde, A., Nason, J. (2011). The model confidence set.
+\emph{Econometrica} 79(2), 453--497.
+
+\bibitem[Kupiec(1995)]{kupiec1995}
+Kupiec, P. (1995). Techniques for verifying the accuracy of risk measurement models.
+\emph{Journal of Derivatives} 3(2), 73--84.
+
+\bibitem[Ledoit and Wolf(2003)]{ledoit2003}
+Ledoit, O., Wolf, M. (2003). Improved estimation of the covariance matrix of stock
+returns with an application to portfolio selection.
+\emph{Journal of Empirical Finance} 10(5), 603--621.
+
+\bibitem[Mincer and Zarnowitz(1969)]{mincer1969}
+Mincer, J., Zarnowitz, V. (1969). The evaluation of economic forecasts. In
+\emph{Economic Forecasts and Expectations}, NBER, 1--46.
+
+\bibitem[Newey and West(1987)]{newey1987}
+Newey, W., West, K. (1987). A simple, positive semi-definite, heteroskedasticity and
+autocorrelation consistent covariance matrix. \emph{Econometrica} 55(3), 703--708.
+
+\bibitem[Patton(2011)]{patton2011}
+Patton, A. (2011). Volatility forecast comparison using imperfect volatility proxies.
+\emph{Journal of Econometrics} 160(1), 246--256.
+
+\bibitem[Sharpe(1992)]{sharpe1992}
+Sharpe, W. (1992). Asset allocation: management style and performance measurement.
+\emph{Journal of Portfolio Management} 18(2), 7--19.
+\end{thebibliography}
+
+\end{document}
