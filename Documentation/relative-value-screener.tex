@@ -136,6 +136,7 @@ Cash and policy rates & FRED \code{DFF}; ECB \code{DFR}; BoJ \code{IR01\_OCRT} &
 Real and nominal yields & FRED \code{DFII10}, \code{DGS10}, \code{T10YIE} & \tbl{fact\_input\_level} \\
 Term premium & NY Fed \code{ACM\_TP10} & \tbl{fact\_input\_level} \\
 Credit spreads & FRED \code{BAMLH0A0HYM2}, \code{BAMLC0A0CM}, \code{BAMLH0A3HYC}, \code{BAMLC0A4CBBB} (from May 2023) & \tbl{fact\_input\_level} \\
+Credit index yields & FRED \code{BAMLH0A0HYM2EY}, \code{BAMLC0A0CMEY}: ICE BofA effective yields (from December 2023) & \tbl{fact\_input\_level} \\
 Financial conditions & Chicago Fed NFCI, first releases on publication dates (\code{FRED:NFCI@release}) & \tbl{fact\_input\_level} \\
 Equity volatility & FRED \code{VIXCLS} & \tbl{fact\_input\_level} \\
 US Treasury curve & FRED \code{DGS1MO}--\code{DGS30} & \tbl{fact\_input\_level} $\bowtie$ \tbl{ref\_level\_series} \\
@@ -448,9 +449,11 @@ forward at most two months to fill a late print.
 \begin{figure}[htbp]
 \centering
 \includegraphics[width=\textwidth]{rv-scorecard}
-\caption{The scorecard of run \code{faceaa0c8a37} (1 December 2026, prices to
-28 October): the four signals and the composite of each view, with the stance.
-Source: \tbl{relative\_value\_run.result.views}.}
+\caption{The scorecard of run \code{0980ed365895} (2 December 2026, prices to
+1 December): the four signals and the composite of each view, with the stance. Europe
+and Japan are scored without a value signal: Barclays' CAPE file ends in September
+2026, and a signal is carried forward at most two months. Source:
+\tbl{relative\_value\_run.result.views}.}
 \label{fig:scorecard}
 \end{figure}
 
@@ -478,7 +481,7 @@ with $k = 0.02$, $a_{\max} = 5\%$ and $\mathrm{TE}^{\max} = 2\%$. All tilts are 
 the same factor, so the ranking survives. The total treats the views as independent;
 three views share US equities as a leg, so the true tracking error is higher, and the
 page says so. On the run of Figure~\ref{fig:scorecard} the unscaled tracking error is
-0.58\%, inside the budget.
+0.50\%, inside the budget.
 
 \subsection{The no-trade band}
 
@@ -513,21 +516,35 @@ rate,
 \eqn{A_v = (g_L - c) - w_v\,(g_S - c),\qquad A^{\sigma}_v = A_v/\sigma_v ,}
 
 the short leg entering at the current volatility weight (zero against cash). Three
-legs the forecast does not cover get the bond building block with the yield unchanged:
+legs the forecast does not cover get the bond building block with the yield unchanged,
+the starting yield less expected default losses:
 
 \eqn{g_{\text{TIP}} = \mathrm{DFII10} + \pi,}
-\eqn{g_{\text{HYG}} = y(4) + \mathrm{OAS}_{\text{HY}} - PD_{\text{HY}}\cdot LGD,\qquad
-g_{\text{LQD}} = y(8.5) + \mathrm{OAS}_{\text{IG}} - PD_{\text{IG}}\cdot LGD .}
+\eqn{g_{\text{HYG}} = \mathrm{EY}_{\text{HY}} - PD_{\text{HY}}\cdot LGD,\qquad
+g_{\text{LQD}} = \mathrm{EY}_{\text{IG}} - PD_{\text{IG}}\cdot LGD,}
+
+with $\mathrm{EY}$ the effective yield of the ICE BofA US High Yield and US Corporate
+indices. The index yield is the yield of its own bonds, so it carries their position on
+the Treasury curve and their spread together. Until December 2026 the yield was built
+as the Treasury yield at an assumed maturity plus the index OAS --- 4 years for high
+yield, 8.5 for investment grade, set by hand. That mixed a maturity with a duration and
+moved the investment-grade leg by up to 19\,bp depending on the point chosen. The index
+yield needs no such choice. It is the index's yield, not the fund's: HYG and LQD track
+iBoxx indices and charge a fee. A credit leg whose effective yield is not stored gets
+no anchor, and the run's caveats say so. On the run of Figure~\ref{fig:scorecard},
+$\mathrm{EY}_{\text{HY}} = 8.42\%$ and $\mathrm{EY}_{\text{IG}} = 5.98\%$ give 6.20\%
+and 5.92\%.
 
 A class table ranks every class by its ten-year expected excess return per unit of
 strategic risk, $(g_k - c)/\sigma_k$, beside its own trend $z$. On the run of
 Figure~\ref{fig:scorecard} international bonds (0.38) and the US aggregate (0.33) lead
 and US equities ($-0.31$) trail.
 
-\lineage{The latest ten-year forecast run; FRED.}
+\lineage{The latest ten-year forecast run; FRED, ICE BofA indices.}
 {\tbl{return\_forecast\_run}\code{(run\_id, created\_at, result.blocks, result.cash,
-result.meta.inflation)}; \tbl{fact\_input\_level} (\code{FRED:DFII10}, OAS series,
-US curve); \tbl{fact\_input\_return} (volatility of TIP, HYG, LQD).}
+result.meta.inflation)}; \tbl{fact\_input\_level} (\code{FRED:DFII10},
+\code{FRED:BAMLH0A0HYM2EY}, \code{FRED:BAMLC0A0CMEY}); \tbl{fact\_input\_return}
+(volatility of TIP, HYG, LQD).}
 {\tbl{relative\_value\_run.result.views[*].anchor}\code{\{long\_excess, short\_excess,
 pair\_excess, per\_risk\}}, \code{result.classes[*]\{fund, expected, excess, vol,
 per\_risk, rank, trend\_z, source\}}; the anchor's run id in
@@ -548,9 +565,9 @@ PD^{\star} = \frac{s}{LGD},}
 with $PD$ the baseline default rate (Moody's US speculative-grade forecast of 3.7\%
 for December 2026 by default, which counts issuers and includes loans and so
 overstates a bond index; a low case of 2.0\% shows how much that matters), $LGD = 60\%$
-and spread durations of 3.5 (high yield) and 7 (investment grade). On 28 October 2026
-the high-yield OAS of 3.14\% leaves 0.92\% after expected losses, absorbs 26\,bp of
-widening over a year and breaks even at a 5.2\% default rate.
+and spread durations of 3.5 (high yield) and 7 (investment grade). On 30 November 2026
+the high-yield OAS of 3.60\% leaves 1.38\% after expected losses, absorbs 39\,bp of
+widening over a year and breaks even at a 6.0\% default rate.
 
 \begin{figure}[htbp]
 \centering
@@ -577,19 +594,19 @@ Beside the $z$-scores the page shows the numbers a reader would quote for each l
 the spread the value $z$ ranks, each with its source, because the sources differ in
 ways that matter: Shiller's and Barclays' US CAPE are not the same number (39.35 and
 40.71 at the latest prints), Shiller's earnings run months behind his prices, and a
-credit yield here is the Treasury yield plus the OAS, not an index yield-to-worst.
+credit yield here is the effective yield of the ICE BofA index, not the fund's own.
 
 \begin{center}\small
 \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{34mm}X@{}}
 \toprule
 \textbf{View} & \textbf{Levels shown (source)} \\
 \midrule
-US equities vs TIPS & CAPE 40.7 and trailing P/E 26.1 (Shiller); TIPS real yield 2.67\% (\code{DFII10}) \\
-High yield vs IG & yield $y(4)+\mathrm{OAS}$ 7.96\% and OAS 314\,bp; $y(8.5)+\mathrm{OAS}$ 5.86\% and 86\,bp \\
-Europe, Japan vs US & Barclays CAPE 22.3, 29.9 against 39.4 \\
+US equities vs TIPS & CAPE 40.7 and trailing P/E 26.1 (Shiller); TIPS real yield 2.78\% (\code{DFII10}) \\
+High yield vs IG & effective yield 8.42\% and OAS 360\,bp (ICE BofA US High Yield); 5.98\% and 96\,bp (ICE BofA US Corporate) \\
+Europe, Japan vs US & Barclays CAPE 22.3, 29.9 against 39.4 (September) \\
 EM vs US & distribution yields 1.96\% and 1.08\% \\
-TIPS vs nominals & real yield 2.67\%, curve at 8.5y 5.00\%, breakeven 2.35\% \\
-Treasuries vs cash & curve at 8.5y 5.00\%, cash 3.88\%, ACM term premium 0.94\% \\
+TIPS vs nominals & real yield 2.78\%, curve at 8.5y 4.88\%, breakeven 2.15\% \\
+Treasuries vs cash & curve at 8.5y 4.88\%, cash 3.89\%, ACM term premium 0.94\% \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -649,6 +666,8 @@ attempts, prompt\_tokens, cached\_tokens, completion\_tokens)}.}
   flagged with the date.
 \item Credit spreads start on 15 May 2023, too short for a norm: the high-yield value
   signal uses HYG and LQD distribution yields.
+\item A credit leg whose ICE BofA effective yield is not stored has no ten-year anchor;
+  the next refresh fetches the series.
 \item No forward earnings: US valuation is Shiller's excess CAPE yield, not a forward
   P/E.
 \item Euro-area and Japanese real yields are not observable here: the regional views
@@ -686,8 +705,13 @@ python -m backend.pipeline.relative_value --keep-assumptions # with the last run
   weights and thresholds are heuristics.
 \item[The growth proxy is financial conditions.] An activity series such as the CFNAI
   would be a closer measure of growth momentum; replacing NFCI is open.
-\item[Short credit history.] The OAS-based measures cannot carry a $z$ until the series
-  is long enough.
+\item[Short credit history.] FRED serves only the last three years of ICE BofA data: the
+  OAS from May 2023, the effective yields from December 2023. Neither can carry a $z$
+  yet. The database keeps every row it has fetched, so the stored history grows a day
+  at a time; a longer one needs ICE data from another source.
+\item[Stale valuation files.] The Barclays CAPE file is loaded by hand. Once it is more
+  than two months older than the prices, Europe and Japan lose their value signal
+  without a caveat saying so.
 \item[Independence in sizing.] Shared legs make the views correlated; the tracking
   error is understated.
 \item[Hand-set regime signs.] The macro exposures are economic priors, not estimates.
@@ -741,7 +765,7 @@ Signal histograms & \code{views[*].signals[*].dist} & derived \\
 Composite, stance & \code{views[*].score, stance, weights\_used} & derived \\
 Score history & \code{views[*].history} & derived \\
 Tilt, TE, band & \code{views[*].tilt, te, change, act}; \code{sizing} & derived \\
-Ten-year anchor & \code{views[*].anchor}; \code{classes} & \tbl{return\_forecast\_run} \\
+Ten-year anchor & \code{views[*].anchor}; \code{classes} & \tbl{return\_forecast\_run}; \tbl{fact\_input\_level} (ICE BofA effective yields) \\
 Credit break-even & \code{credit} & \tbl{fact\_input\_level} \\
 Levels, spreads & \code{views[*].levels, spread, detail} & as for the signals \\
 Caveats, licences & \code{caveats, licences} & \tbl{ref\_data\_licence} \\

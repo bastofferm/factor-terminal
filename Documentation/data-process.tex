@@ -111,7 +111,7 @@ copied wholesale.}
 \midrule
 \code{xbrl\_sec} warehouse & \code{postgres\_fdw} foreign tables in schema \tbl{warehouse\_sec} (\code{fact\_cross\_asset}, \code{dim\_cross\_asset}, \code{fact\_macro}, \code{ref\_macro\_series}, \code{fact\_fama\_french}, \code{dim\_ff\_dataset}, \code{fact\_prices\_us/jp}, \code{fact\_fx}, \code{dim\_company\_us/jp}) & cross-asset prices from 2000; ECB, MoF, BoJ, NY Fed and FRED level series; Fama-French and AQR daily factors; 5{,}376 US and 3{,}878 JP equities; FX & \tbl{fact\_input\_return} (\code{source='warehouse'}), \tbl{fact\_input\_level}, \tbl{fact\_input\_fx}, \tbl{fact\_reference\_factor}, \tbl{ref\_security} \\
 Yahoo Finance & \code{yfinance}, 4 workers, rate-limited, 4 attempts with back-off & 146 factor inputs: total-return ETFs, IGLT.L, sector funds, CurrencyShares trusts, \code{=X} pairs, VIX & \tbl{fact\_input\_return} (\code{source='yahoo'}) \\
-FRED & REST \code{fred/series/observations}, API key & 34 series: Treasury curve, TIPS, ICE BofA OAS ladder, DFF, SOFR, EFFR, OBFR, TGCR, NFCI, ANFCI, STLFSI4, T10YIE, VIXCLS & \tbl{fact\_input\_level} (\code{source='fred'}) \\
+FRED & REST \code{fred/series/observations}, API key & 36 series: Treasury curve, TIPS, ICE BofA OAS ladder and the HY and IG effective yields, DFF, SOFR, EFFR, OBFR, TGCR, NFCI, ANFCI, STLFSI4, T10YIE, VIXCLS & \tbl{fact\_input\_level} (\code{source='fred'}) \\
 ALFRED & \code{fred/series/vintagedates} & NFCI first releases on their publication dates & \tbl{fact\_input\_level}, \code{FRED:NFCI@release} \\
 External files & \code{data/external/}, not in git, loaded by hand & Shiller \code{ie\_data.xls} (1871--); Barclays \code{cape.csv} (1981--, 26 markets); JST R6 (1870--2020, 18 countries) & \tbl{fact\_shiller\_us}, \tbl{fact\_cape\_country}, \tbl{fact\_macrohistory}; terms in \tbl{ref\_data\_licence} \\
 DeepSeek & chat API & model-agent proposals; relative-value summaries (text only, numbers verified) & \tbl{agent\_step}, \tbl{relative\_value\_summary} \\
@@ -176,7 +176,7 @@ back-fill a vendor restatement: the first three are on demand by design and cach
   2025-03-05). A splice once left 2026-10-22 without a return for 129 inputs and
   dropped the session from the calendar.
 \item \emph{Levels}: restricted to series registered in \tbl{ref\_level\_series}
-  (53 active); \emph{reference factors}: eleven Fama-French and AQR daily datasets,
+  (55 active); \emph{reference factors}: eleven Fama-French and AQR daily datasets,
   validation only.
 \item \emph{On demand}: \code{sync\_security} pulls one equity (\code{US:AAPL},
   \code{JP:7203}) when it is first estimated and converts a foreign one to USD at the
@@ -206,7 +206,11 @@ intraday bars as closes and never revisited them (214 wrong returns on 2026-09-2
 date as \code{FRED:NFCI@release} (2{,}808 rows): FRED dates a reading by the Friday
 ending its reference week, the Chicago Fed publishes the next Wednesday. Releases
 recorded more than 14 days after their reference date predate the first vintage and
-are placed 5 days after it.
+are placed 5 days after it. FRED serves only the last three years of ICE BofA data
+(OAS ladder from May 2023, the two effective yields from December 2023, as first
+fetched); upserts never delete, so the stored history grows while FRED's window
+slides. \code{--series} refreshes one series without touching the run state of the
+others.
 
 \paragraph{External files (\code{ingest\_external})} Downloaded by hand; each load
 replaces its source's rows (Shiller revises recent months, Barclays restates) and
@@ -254,7 +258,7 @@ Non-finite values & NaN and $\pm\infty$ are written as NULL by every bulk insert
 \code{check:returns} & every stored \code{ret\_log} of a factor input equals $\ln(A_t/A_{t-1})$ within $10^{-9}$ & \tbl{etl\_item\_state} (\code{job='run\_diagnostics'}) \\
 \code{check:gaps} & no factor input misses a session of its exchange (NYSE, LSE or FX holiday rules) in the window & same; on 1 December it failed on the dead \code{\^{}VXEEM} \\
 \code{check:calendar} & no NYSE session in the window fell below the calendar quorum & same \\
-Stationarity battery & ADF$\times$KPSS joint reading, Phillips-Perron, Zivot-Andrews, variance ratios, Ljung-Box, ARCH-LM, moments, coverage; full history and trailing 252 days; verdict pass / warn / fail & \tbl{fact\_series\_diagnostics}, view \tbl{v\_series\_diagnostics\_latest} (263 pass, 45 warn, 1 fail) \\
+Stationarity battery & ADF$\times$KPSS joint reading, Phillips-Perron, Zivot-Andrews, variance ratios, Ljung-Box, ARCH-LM, moments, coverage; full history and trailing 252 days; verdict pass / warn / fail & \tbl{fact\_series\_diagnostics}, view \tbl{v\_series\_diagnostics\_latest} (265 pass, 43 warn, 1 fail) \\
 Data health & last observation and days stale per instrument & view \tbl{v\_data\_health}, \code{GET /api/meta/data-health} \\
 Dead series & kept, flagged, never deleted: \code{\^{}TYVIX}, \code{\^{}EVZ}, \code{\^{}VXEEM}, \code{LBS=F}, \code{MATIC-USD} & \code{seed.KNOWN\_DEAD}, \tbl{ref\_instrument.is\_live} \\
 \bottomrule
@@ -286,24 +290,24 @@ factor that fails.
 \tbl{ref\_factor\_block} & 10 & block id, name, order & migrations 001, 017 \\
 \tbl{ref\_factor} & 51 & factor id; construction JSONB, level, targets, role, version & \code{build\_factors.upsert\_registry} \\
 \tbl{ref\_instrument} & 260 & instrument id; source table, class, currency, total return, role, liveness, coverage & \code{sync.seed\_instruments}, \code{refresh\_coverage} \\
-\tbl{ref\_level\_series} & 56 & series id; category, unit, transform, tenor, curve & \code{sync.seed\_level\_series} \\
+\tbl{ref\_level\_series} & 58 & series id; category, unit, transform, tenor, curve & \code{sync.seed\_level\_series} \\
 \tbl{ref\_security} & 9{,}434 & every security the warehouse can price & \code{sync.refresh\_security\_catalogue} \\
-\tbl{ref\_calendar} & 8{,}285 & date; trading day, instruments reporting & \code{sync.rebuild\_calendar} \\
+\tbl{ref\_calendar} & 8{,}286 & date; trading day, instruments reporting & \code{sync.rebuild\_calendar} \\
 \tbl{ref\_fx\_coverage} & 47 & currency; coverage, liveness & \code{sync.refresh\_fx\_coverage} \\
 \tbl{ref\_data\_licence} & 3 & licence, attribution, restriction per external source & migration 019 \\
 \tbl{ref\_cma\_external} & 0 & published CMAs per source, date, class & \code{POST /api/returns/cma-external} \\
 \multicolumn{4}{@{}l}{\textit{Inputs}} \\
-\tbl{fact\_input\_return} & 1{,}293{,}285 & (instrument, date); close, adj.\ close, simple and log return, volume, currency, source & \code{sync}, \code{ingest\_yahoo} \\
-\tbl{fact\_input\_level} & 272{,}976 & (series, date); value, source & \code{sync}, \code{ingest\_fred} \\
+\tbl{fact\_input\_return} & 1{,}293{,}428 & (instrument, date); close, adj.\ close, simple and log return, volume, currency, source & \code{sync}, \code{ingest\_yahoo} \\
+\tbl{fact\_input\_level} & 274{,}592 & (series, date); value, source & \code{sync}, \code{ingest\_fred} \\
 \tbl{fact\_input\_fx} & 278{,}094 & (currency, date); USD per unit & \code{sync.sync\_fx} \\
 \tbl{fact\_reference\_factor} & 456{,}106 & (dataset, factor, date); return & \code{sync.sync\_reference\_factors} \\
 \tbl{fact\_shiller\_us} & 1{,}870 & month; S\&P price, dividends, earnings, CPI, GS10, real series, CAPE, bond returns & \code{ingest\_external} \\
 \tbl{fact\_cape\_country} & 12{,}266 & (country, month, source); CAPE (Barclays and Shiller US) & \code{ingest\_external} \\
 \tbl{fact\_macrohistory} & 33{,}038 & (iso, year, variable, release); JST value & \code{ingest\_external} \\
 \multicolumn{4}{@{}l}{\textit{Factors and diagnostics}} \\
-\tbl{fact\_factor\_return} & 259{,}475 & (factor, date); \code{ret\_log}, \code{ret\_excess}, \code{ret\_orth} & \code{build\_factors} \\
+\tbl{fact\_factor\_return} & 259{,}524 & (factor, date); \code{ret\_log}, \code{ret\_excess}, \code{ret\_orth} & \code{build\_factors} \\
 \tbl{fact\_factor\_build} & 0 & per-build provenance (schema only) & --- \\
-\tbl{fact\_series\_diagnostics} & 3{,}886 & (series, type, as-of, window); battery and verdict & \code{run\_diagnostics} \\
+\tbl{fact\_series\_diagnostics} & 4{,}269 & (series, type, as-of, window); battery and verdict & \code{run\_diagnostics} \\
 \multicolumn{4}{@{}l}{\textit{Estimation and risk (keyed by \code{spec\_id})}} \\
 \tbl{dim\_model\_spec} & 52 & specification hash and every setting & \code{run\_estimation}, agent \\
 \tbl{fact\_loading} & 703{,}460 & (spec, instrument, window end, factor); $\beta$, se, $t$, $p$, VIF & \code{run\_estimation} \\
@@ -317,13 +321,13 @@ factor that fails.
 \tbl{agent\_run}, \tbl{agent\_candidate}, \tbl{agent\_step} & 32 / 951 / 1{,}590 & agent runs, scored candidates, trace & model agent \\
 \multicolumn{4}{@{}l}{\textit{Return side}} \\
 \tbl{return\_forecast\_run} & 5 & run id; assumptions JSONB, result JSONB & \code{return\_forecast.run} \\
-\tbl{relative\_value\_run} & 5 & run id; data as-of, anchor run, assumptions, result & \code{relative\_value.run} \\
+\tbl{relative\_value\_run} & 6 & run id; data as-of, anchor run, assumptions, result & \code{relative\_value.run} \\
 \tbl{relative\_value\_summary} & 2 & checked DeepSeek summary per run & \code{app/ai/summarise} \\
 \multicolumn{4}{@{}l}{\textit{Operations}} \\
-\tbl{etl\_run} & 327 & run id, job, mode, status, scope, rows, failures, error & every job (\code{dbsync.etl\_run}) \\
-\tbl{etl\_item\_state} & 617 & (job, item); status, date range, rows, error & every job \\
+\tbl{etl\_run} & 338 & run id, job, mode, status, scope, rows, failures, error & every job (\code{dbsync.etl\_run}) \\
+\tbl{etl\_item\_state} & 619 & (job, item); status, date range, rows, error & every job \\
 \tbl{stage\_return}, \tbl{stage\_level} & 0 & run-scoped staging, deleted with the run & ingests \\
-\tbl{chat\_thread}, \tbl{chat\_message} & 0 & assistant threads with the grounding each answer saw & \code{/api/chat} \\
+\tbl{chat\_thread}, \tbl{chat\_message} & 13 / 70 & assistant threads with the grounding each answer saw & \code{/api/chat} \\
 \end{longtable}
 \endgroup
 
@@ -393,7 +397,9 @@ tables directly and store their results as JSON.}
 \item \textbf{Launcher.} \code{start.bat} starts the API and the web app, checks that
   every page's assets resolve (a rebuilt frontend otherwise serves HTML pointing at
   deleted chunks), prints the age of each data layer and of the external files, and
-  re-scores relative value once when its code changes.
+  re-scores relative value once when its code changes. A pulled \code{seed.py} is
+  tracked the same way (\code{.venv\textbackslash.seed\_from}): a change registers the
+  new series (\code{sync --seed-only}) and runs the FRED ingest before the re-score.
 \item \textbf{Full rebuild.} \code{--full} (or the secondary button) ignores watermarks;
   needed after a schema change or a vendor restatement.
 \item \textbf{Migrations.} \code{sql/001}--\code{020}, idempotent, applied in order by
