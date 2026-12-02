@@ -110,6 +110,20 @@ CREDIT_SPREADS: list[str] = [
     "FRED:BAMLH0A0HYM2", "FRED:BAMLH0A1HYBB", "FRED:BAMLH0A2HYB", "FRED:BAMLH0A3HYC",
 ]
 
+# Effective yields of the two broad ICE BofA indices: the yield of the index
+# itself, Treasury and spread together. Inputs to the relative-value anchor of
+# HYG and LQD, never factors. They replace a Treasury yield at an assumed
+# maturity plus the OAS - 4 years for high yield, 8.5 for investment grade,
+# typed in by hand - so the curve point comes from the index's own bonds.
+#
+# FRED serves only the last three years of ICE data (from 2023-12-04 when these
+# were first loaded). fact_input_level keeps every row it has fetched, so the
+# stored history grows by a day each night rather than sliding with FRED's.
+CREDIT_YIELDS: list[tuple[str, str]] = [
+    ("FRED:BAMLH0A0HYM2EY", "ICE BofA US High Yield Index Effective Yield"),
+    ("FRED:BAMLC0A0CMEY", "ICE BofA US Corporate Index Effective Yield"),
+]
+
 # Stress / liquidity levels already present in the warehouse.
 STRESS_LEVELS: list[tuple[str, str, str]] = [
     ("FRED:T3MFF",       "liquidity",  "diff"),

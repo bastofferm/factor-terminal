@@ -52,15 +52,23 @@ LEVELS: dict[str, tuple[str, bool]] = {
     "dgs10": ("FRED:DGS10", True), "acm_tp": ("NYFED:ACM_TP10", True),
     "hy_oas": ("FRED:BAMLH0A0HYM2", True), "ig_oas": ("FRED:BAMLC0A0CM", True),
     "ccc_oas": ("FRED:BAMLH0A3HYC", True), "bbb_oas": ("FRED:BAMLC0A4CBBB", True),
+    "hy_ey": ("FRED:BAMLH0A0HYM2EY", True), "ig_ey": ("FRED:BAMLC0A0CMEY", True),
     "nfci": ("FRED:NFCI@release", False), "vix": ("FRED:VIXCLS", False),
 }
 
 # Constant-maturity bond funds on the Treasury curve: where each sits.
 BOND_MATURITY = {"IEF": 8.5, "TLT": 25.0, "AGG": 8.0}
 
-# Legs the ten-year forecast does not cover, and the maturity whose Treasury
-# yield underlies each (HYG about 4 years, LQD about 8.5).
+# Legs the ten-year forecast does not cover.
 EXTRA_LEGS = {"TIP": "US TIPS", "HYG": "US high yield", "LQD": "US investment grade"}
+
+# The credit legs' yield: the effective yield of the ICE BofA index each fund
+# stands for, and its OAS. The index yield carries the curve point of its own
+# bonds; Treasury-at-a-maturity plus OAS needed that point typed in by hand
+# (4 years for high yield, 8.5 for investment grade), and a flat 4.0/8.5 mixed
+# a maturity with a duration. (fund, level key of the yield, of the OAS, name)
+CREDIT_LEGS = (("HYG", "hy_ey", "hy_oas", "high yield"),
+               ("LQD", "ig_ey", "ig_oas", "investment grade"))
 
 
 @dataclass(frozen=True)
@@ -393,7 +401,8 @@ def view_levels(view: View, inp: Inputs) -> list[dict]:
     row's detail. Each says what it is and where it is from, because the sources
     differ in ways that matter: Shiller's and Barclays' US CAPE are not the same
     number, Shiller's earnings run months behind his prices, and a credit yield
-    here is the Treasury yield plus the OAS, not an index yield-to-worst.
+    here is the effective yield of the ICE BofA index, not the fund's own yield
+    (HYG and LQD track iBoxx indices and charge a fee).
     """
     out: list = []
     sh = inp.shiller
@@ -425,14 +434,12 @@ def view_levels(view: View, inp: Inputs) -> list[dict]:
                              "no emerging-market P/E in the database" if fund == "EEM" else None))
         out.append(barclays_cape("short", "SPY", "USA"))
     elif view.id == "hy_vs_ig":
-        for leg, fund, key, mat, name in (("long", "HYG", "hy_oas", 4.0, "high yield"),
-                                          ("short", "LQD", "ig_oas", 8.5, "investment grade")):
-            oas, on = _latest(inp.levels[key])
-            tsy, _ = _curve_yield(inp, mat)
-            y = tsy + oas if tsy is not None and oas is not None else None
-            out.append(_item(leg, fund, "yield", y, on, "pct", f"Treasury at {mat:g}y + ICE BofA {name} OAS",
-                             "the index spread over the curve, not a yield-to-worst"))
-            out.append(_item(leg, fund, "OAS", oas, on, "bp", f"ICE BofA {name} OAS (FRED)"))
+        for (fund, ey_key, oas_key, name), leg in zip(CREDIT_LEGS, ("long", "short")):
+            out.append(_item(leg, fund, "yield", *_latest(inp.levels[ey_key]), "pct",
+                             f"ICE BofA US {name} effective yield (FRED)",
+                             "the index's yield, Treasury and spread together; not the fund's"))
+            out.append(_item(leg, fund, "OAS", *_latest(inp.levels[oas_key]), "bp",
+                             f"ICE BofA {name} OAS (FRED)"))
     elif view.id == "tips_vs_nominal":
         out.append(_item("long", "TIP", "real yield", *_latest(inp.levels["dfii10"]), "pct",
                          "10y TIPS (FRED DFII10)"))
@@ -640,7 +647,9 @@ def leg_expectations(inp: Inputs, a: Assumptions) -> dict[str, dict]:
 
     From the latest forecast run where it covers the fund; for TIPS, high yield
     and investment grade, the bond building block with the yield unchanged:
-    real yield + the forecast's inflation, and Treasury yield + OAS - PD x LGD."""
+    real yield + the forecast's inflation, and the ICE BofA index's effective
+    yield - PD x LGD. A credit leg whose effective yield is not in the database
+    gets no expectation, and the run's caveats say so."""
     out: dict[str, dict] = {}
     f = inp.forecast
     if f:
@@ -649,21 +658,17 @@ def leg_expectations(inp: Inputs, a: Assumptions) -> dict[str, dict]:
             out[etf_of[b["key"]]] = {"key": b["key"], "expected": b["total"], "vol": b["vol"],
                                      "source": f"ten-year forecast run {f['run_id']}"}
     infl = (f or {}).get("meta", {}).get("inflation", {}).get("value")
-    curve = inp.us_curve.dropna(how="all")
-    if not curve.empty:
-        row = curve.iloc[-1].dropna()
-        t, y = row.index.to_numpy(float), row.to_numpy(float)
-        tips, _ = _latest(inp.levels["dfii10"])
-        if tips is not None and infl is not None:
-            out["TIP"] = {"key": "tips", "expected": tips + infl, "vol": _fund_vol(inp, "TIP"),
-                          "source": "10y TIPS real yield + the forecast's inflation"}
-        for fund, oas_key, pd_, mat in (("HYG", "hy_oas", a.hy_pd, 4.0), ("LQD", "ig_oas", a.ig_pd, 8.5)):
-            oas, _ = _latest(inp.levels[oas_key])
-            if oas is not None:
-                out[fund] = {"key": fund.lower(),
-                             "expected": rt.interpolate_yield(t, y, mat) + oas - pd_ * a.lgd,
-                             "vol": _fund_vol(inp, fund),
-                             "source": f"Treasury at {mat:g}y + ICE BofA OAS - PD x LGD"}
+    tips, _ = _latest(inp.levels["dfii10"])
+    if tips is not None and infl is not None:
+        out["TIP"] = {"key": "tips", "expected": tips + infl, "vol": _fund_vol(inp, "TIP"),
+                      "source": "10y TIPS real yield + the forecast's inflation"}
+    pd_of = {"HYG": a.hy_pd, "LQD": a.ig_pd}
+    for fund, ey_key, _, name in CREDIT_LEGS:
+        ey, _ = _latest(inp.levels[ey_key])
+        if ey is not None:
+            out[fund] = {"key": fund.lower(), "expected": ey - pd_of[fund] * a.lgd,
+                         "vol": _fund_vol(inp, fund),
+                         "source": f"ICE BofA US {name} effective yield - PD x LGD"}
     return out
 
 
@@ -782,6 +787,11 @@ def caveats(inp: Inputs, result: dict, today: date) -> list[str]:
         out.append(f"Credit spreads (ICE BofA OAS on FRED) start on {credit['oas_from']}, too short "
                    f"for a norm: the high-yield value signal uses the HYG and LQD distribution "
                    f"yields instead.")
+    missing = [fund for fund, ey_key, _, _ in CREDIT_LEGS if inp.levels[ey_key].dropna().empty]
+    if missing:
+        out.append(f"No ICE BofA effective yield is stored for {' and '.join(missing)}, so "
+                   f"{'it has' if len(missing) == 1 else 'they have'} no ten-year anchor; the "
+                   f"next refresh fetches the series.")
     out += [
         "No forward earnings in the database: US valuation is Shiller's excess CAPE yield, not a "
         "forward P/E.",
