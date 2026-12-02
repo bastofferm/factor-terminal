@@ -1,0 +1,209 @@
+% =====================================================================
+%  Shared preamble of the four methodology documents:
+%    factor-risk-model.tex, return-forecasts.tex,
+%    relative-value-screener.tex, data-process.tex
+%
+%  Each document sets \doctitle before \input{methodology-preamble}.
+%  The look follows factor-model-paper.tex: the application's navy and
+%  paper tones, display equations in a tinted panel, and one addition -
+%  the data-lineage box that follows every metric definition and says
+%  where the inputs come from and which table holds the result.
+% =====================================================================
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+\usepackage{mathpazo}
+\usepackage[scaled=0.90]{helvet}
+\usepackage{microtype}
+\usepackage{relsize}
+
+\usepackage[a4paper,top=28mm,bottom=27mm,left=28mm,right=28mm]{geometry}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{mathtools}
+\usepackage{empheq}
+\usepackage[most]{tcolorbox}
+\usepackage{booktabs,array,longtable,tabularx,multirow}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[font=small,labelfont=bf,labelsep=period]{caption}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{positioning,shapes.geometric,shapes.misc,arrows.meta,fit,backgrounds,calc}
+\usepackage[round,authoryear]{natbib}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}}
+
+% ---------------------------------------------------------------------
+%  palette
+% ---------------------------------------------------------------------
+\definecolor{navy}{HTML}{23456B}
+\definecolor{ink}{HTML}{1A1A1A}
+\definecolor{rule}{HTML}{C9C4BA}
+\definecolor{paper}{HTML}{F7F5F0}
+\definecolor{brick}{HTML}{8C3A2E}
+\definecolor{moss}{HTML}{4A6B4A}
+\definecolor{ochre}{HTML}{B08A3E}
+\definecolor{muted}{HTML}{6E6A63}
+
+\hypersetup{colorlinks=true, linkcolor=navy, urlcolor=navy, citecolor=navy,
+            pdfauthor={Bastian Offermann}}
+
+% ---------------------------------------------------------------------
+%  headings and running head
+% ---------------------------------------------------------------------
+\titleformat{\section}
+  {\normalfont\sffamily\large\bfseries\color{navy}}{\thesection}{0.8em}{}
+\titleformat{\subsection}
+  {\normalfont\sffamily\normalsize\bfseries\color{ink}}{\thesubsection}{0.7em}{}
+\titleformat{\subsubsection}
+  {\normalfont\sffamily\small\bfseries\color{ink}}{\thesubsubsection}{0.6em}{}
+\titleformat{\paragraph}[runin]
+  {\normalfont\sffamily\small\bfseries\color{ink}}{}{0pt}{}[.]
+\titlespacing*{\section}{0pt}{2.2ex plus 1ex minus .2ex}{1.2ex plus .2ex}
+\titlespacing*{\subsection}{0pt}{1.8ex plus 1ex minus .2ex}{0.9ex plus .2ex}
+\titlespacing*{\paragraph}{0pt}{1.2ex plus .5ex}{0.6em}
+
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0.3pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{rule}\leaders\hrule height \headrulewidth\hfill}}
+\fancyhead[L]{\footnotesize\sffamily\color{navy}\doctitle}
+\fancyhead[R]{\footnotesize\sffamily\color{navy}\thepage}
+
+\setlength{\parskip}{0.6ex}
+\setlength{\parindent}{0pt}
+\renewcommand{\arraystretch}{1.16}
+\setlist{itemsep=0.25ex, topsep=0.6ex}
+
+% ---------------------------------------------------------------------
+%  inline code, table and column names
+% ---------------------------------------------------------------------
+% Identifiers are long (fact_risk_forecast.sigma_specific_ann); an underscore
+% may break the line, so they never overrun the measure.
+\DeclareRobustCommand{\_}{\ifmmode\text{\textunderscore}\else\textunderscore\allowbreak\fi}
+% Relative size, so an identifier inside a footnote-size box shrinks with it.
+\newcommand{\code}[1]{\texttt{\relscale{0.9}#1}}
+\newcommand{\tbl}[1]{\texttt{\relscale{0.9}\color{moss!80!black}#1}}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{navy}\bfseries,
+  commentstyle=\color{moss}\itshape,
+  stringstyle=\color{brick},
+  backgroundcolor=\color{paper},
+  frame=single, rulecolor=\color{rule}, framesep=6pt,
+  xleftmargin=2pt, xrightmargin=2pt,
+  breaklines=true, showstringspaces=false,
+  columns=fullflexible, aboveskip=1.2ex, belowskip=1.2ex,
+}
+
+% ---------------------------------------------------------------------
+%  display equations in a tinted panel with a navy edge
+% ---------------------------------------------------------------------
+\newtcbox{\eqbox}{
+  enhanced, nobeforeafter, tcbox raise base,
+  boxrule=0pt, sharp corners=all,
+  top=6pt, bottom=6pt, left=12pt, right=12pt,
+  colback=paper, colframe=paper,
+  borderline west={2pt}{0pt}{navy},
+}
+\newcommand{\eqn}[1]{\begin{empheq}[box=\eqbox]{equation}#1\end{empheq}}
+
+% ---------------------------------------------------------------------
+%  a design decision that would otherwise be lost
+% ---------------------------------------------------------------------
+\newtcolorbox{decision}[1]{
+  enhanced, breakable, boxrule=0pt, sharp corners,
+  colback=white, colframe=white,
+  borderline north={0.4pt}{0pt}{rule}, borderline south={0.4pt}{0pt}{rule},
+  left=0pt, right=0pt, top=4pt, bottom=4pt,
+  before skip=1.4ex, after skip=1.4ex,
+  title={#1}, attach title to upper={\par\vspace{0.3ex}},
+  coltitle=navy, fonttitle=\small\sffamily\bfseries,
+  fontupper=\small\itshape,
+}
+
+% ---------------------------------------------------------------------
+%  data lineage: where a metric's inputs come from, which table holds it
+%
+%  \lineage{source}{inputs read}{stored in}{computed by}
+% ---------------------------------------------------------------------
+\newtcolorbox{lineagebox}{
+  enhanced, breakable, boxrule=0pt, sharp corners,
+  colback=moss!5, colframe=moss!5,
+  borderline west={2pt}{0pt}{moss},
+  left=8pt, right=8pt, top=3pt, bottom=3pt,
+  before skip=0.9ex, after skip=1.4ex,
+  fontupper=\footnotesize,
+}
+\newcommand{\lnlbl}[1]{\leavevmode\textcolor{moss}{\sffamily\bfseries #1}}
+\newcommand{\lineage}[4]{%
+  \begin{lineagebox}%
+  \renewcommand{\arraystretch}{1.08}%
+  \begin{tabularx}{\linewidth}{@{}p{17mm}X@{}}
+  \lnlbl{Source}    & #1 \\
+  \lnlbl{Read from} & #2 \\
+  \lnlbl{Stored in} & #3 \\
+  \lnlbl{Code}      & #4 \\
+  \end{tabularx}%
+  \end{lineagebox}}
+
+% ---------------------------------------------------------------------
+%  flow-chart styles
+% ---------------------------------------------------------------------
+\tikzset{
+  >=Stealth,
+  fc/.style    = {font=\sffamily\scriptsize, align=center, text=ink},
+  src/.style   = {fc, draw=rule, fill=white, rounded corners=1pt,
+                  minimum height=8mm, minimum width=26mm},
+  job/.style   = {fc, draw=navy!55, fill=navy!7, rounded corners=1pt,
+                  minimum height=8mm, minimum width=26mm},
+  store/.style = {fc, draw=moss!70, fill=moss!8, rounded corners=1pt,
+                  minimum height=8mm, minimum width=26mm},
+  res/.style   = {fc, draw=brick!55, fill=brick!7, rounded corners=1pt,
+                  minimum height=7mm, minimum width=24mm},
+  gate/.style  = {fc, draw=ochre!80, fill=ochre!10, diamond, aspect=2.2,
+                  inner sep=1pt},
+  lane/.style  = {draw=rule, dashed, rounded corners=2pt, inner sep=3mm},
+  lbl/.style   = {font=\sffamily\scriptsize\bfseries, text=navy!85, anchor=west,
+                  fill=white, inner xsep=2pt, inner ysep=1pt},
+  flow/.style  = {->, draw=navy!60, line width=0.5pt},
+  dflow/.style = {->, draw=moss!70, line width=0.5pt, dashed},
+  back/.style  = {->, draw=brick!70, line width=0.55pt, dashed},
+}
+
+% ---------------------------------------------------------------------
+%  title page: \titlepagex{title}{subtitle}{date}{abstract}
+% ---------------------------------------------------------------------
+\newcommand{\titlepagex}[4]{%
+\begin{titlepage}
+\thispagestyle{empty}
+\vspace*{1.2cm}
+{\raggedright
+{\color{rule}\rule{\textwidth}{0.8pt}}\\[2.2ex]
+{\sffamily\LARGE\bfseries\color{navy} #1\par}
+\vspace{1.4ex}
+{\sffamily\large\color{ink} #2\par}
+\vspace{2.0ex}
+{\color{rule}\rule{\textwidth}{0.8pt}}\\[3.0ex]
+{\large Bastian Offermann\par}
+\vspace{0.6ex}
+{\small\color{ink} #3\par}
+}
+\vspace{1.3cm}
+\begin{minipage}{\textwidth}
+\small
+\textbf{\sffamily\color{navy}Abstract.} #4
+\end{minipage}
+\vfill
+{\footnotesize\color{ink}
+Implementation: \code{bastofferm/factor-terminal}. Python 3.12, PostgreSQL 16, FastAPI,
+Next.js. Figures are drawn from the \code{factors} database by
+\code{scripts/build\_methodology\_figures.py}; table and column names in
+\tbl{this colour} are the database objects that hold each quantity.\par}
+\end{titlepage}}
