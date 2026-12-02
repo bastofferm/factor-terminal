@@ -41,6 +41,14 @@ rem missing, the regime still in the old words. The scoring modules are tracked
 rem in .venv\.rv_scored_from, and a change re-scores once, with the last run's
 rem assumptions. That takes seconds, not the minutes a refresh does. The
 rem DeepSeek summary is not rewritten: it is a paid call, made from the page.
+rem
+rem And for what the code reads. A pull that names a new input series in
+rem backend\pipeline\seed.py (the ICE BofA effective yields came with the credit
+rem anchor) left it unregistered until the next refresh, and the re-score above
+rem ran without it. seed.py is tracked in .venv\.seed_from; a change writes the
+rem registries and fetches the FRED series - registered ones already fetched
+rem today are skipped - before the re-score, so it sees the new series. A
+rem --refresh does both itself.
 rem ---------------------------------------------------------------------------
 
 cd /d "%~dp0"
@@ -58,6 +66,7 @@ set "DEPS_MARK=frontend\node_modules\.installed_from"
 set "REQ_MARK=.venv\.requirements_from"
 set "SQL_MARK=.venv\.schema_from"
 set "RV_MARK=.venv\.rv_scored_from"
+set "SEED_MARK=.venv\.seed_from"
 
 set "REFRESH=0"
 if /i "%~1"=="--refresh" set "REFRESH=1"
@@ -124,6 +133,8 @@ if not errorlevel 1 (
     rem would re-score.
     for /f "usebackq delims=" %%h in (`git rev-parse HEAD:backend/core/relative_value.py 2^>nul`) do set "RV_CORE=%%h"
     for /f "usebackq delims=" %%h in (`git rev-parse HEAD:backend/pipeline/relative_value.py 2^>nul`) do set "RV_PIPE=%%h"
+    rem Which series exist and how each is transformed.
+    for /f "usebackq delims=" %%h in (`git rev-parse HEAD:backend/pipeline/seed.py 2^>nul`) do set "SEED_SRC=%%h"
 )
 if defined RV_CORE if defined RV_PIPE set "RV_SRC=!RV_CORE!-!RV_PIPE!"
 
@@ -194,6 +205,41 @@ if "!REFRESH!"=="1" (
         exit /b 1
     )
     echo.
+)
+
+rem --- input series the code has added ---------------------------------------
+rem
+rem After the refresh, which registers and fetches every series itself. Without
+rem one, a changed seed.py writes the registries and runs the FRED ingest, which
+rem skips every series already fetched today, so it takes seconds. Before the
+rem re-score below, so a run that needs a new series finds it. A failure does
+rem not stop the launch; the marker is left unwritten and the next start tries
+rem again.
+
+if defined SEED_SRC (
+    set "HAVE="
+    if exist "%SEED_MARK%" set /p HAVE=<"%SEED_MARK%"
+    if not "!HAVE!"=="!SEED_SRC!" (
+        if "!REFRESH!"=="1" (
+            >"%SEED_MARK%" echo !SEED_SRC!
+        ) else (
+            echo   [^>] The input series have changed - registering and fetching them ...
+            "%PY%" -m backend.pipeline.sync --seed-only >"%TEMP%\factor_terminal_seed.log" 2>&1
+            if errorlevel 1 (
+                echo   [*] Registering the series failed; the next refresh does it.
+                echo       Log: %TEMP%\factor_terminal_seed.log
+            ) else (
+                "%PY%" -m backend.pipeline.ingest_fred >>"%TEMP%\factor_terminal_seed.log" 2>&1
+                if errorlevel 1 (
+                    echo   [*] Fetching the FRED series failed; the next refresh does it.
+                    echo       Log: %TEMP%\factor_terminal_seed.log
+                ) else (
+                    >"%SEED_MARK%" echo !SEED_SRC!
+                )
+            )
+            echo.
+        )
+    )
 )
 
 rem --- stored results the code has changed under ----------------------------

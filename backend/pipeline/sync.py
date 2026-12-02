@@ -128,6 +128,9 @@ def seed_level_series(cur: Any) -> int:
     for series_id in seed.CREDIT_SPREADS:
         payload.append((series_id, None, "credit", "percent", "diff", None, None))
 
+    for series_id, name in seed.CREDIT_YIELDS:
+        payload.append((series_id, name, "credit", "percent", "level", None, None))
+
     for series_id, category, transform in seed.STRESS_LEVELS:
         payload.append((series_id, None, category, "index", transform, None, None))
 
@@ -707,11 +710,14 @@ def refresh_security_catalogue(cur: Any) -> int:
     return total
 
 
-def run(full: bool = False, security: str | None = None, quiet: bool = False) -> int:
+def run(full: bool = False, security: str | None = None, quiet: bool = False,
+        seed_only: bool = False) -> int:
     """Run the sync chain. Returns the number of failed steps.
 
     Separated from main() so the scheduler can call it without going through
-    argparse.
+    argparse. `seed_only` writes the instrument and level-series registries and
+    nothing else: what the launcher runs when a pulled seed.py names a series the
+    database has not registered yet, so the next ingest fetches it.
     """
     steps = [
         ("seed_instruments",   lambda c: seed_instruments(c)),
@@ -726,6 +732,8 @@ def run(full: bool = False, security: str | None = None, quiet: bool = False) ->
     ]
     if security:
         steps.insert(6, ("security", lambda c: sync_security(c, security)))
+    if seed_only:
+        steps = steps[:2]
 
     with etl_run(JOB, mode="full" if full else "incremental") as run_id:
         for name, fn in steps:
@@ -750,8 +758,10 @@ def main() -> int:
     ap.add_argument("--full", action="store_true",
                     help="ignore watermarks and re-read everything")
     ap.add_argument("--security", help="also pull one equity, e.g. US:AAPL")
+    ap.add_argument("--seed-only", action="store_true",
+                    help="write the instrument and level-series registries only")
     args = ap.parse_args()
-    return 1 if run(full=args.full, security=args.security) else 0
+    return 1 if run(full=args.full, security=args.security, seed_only=args.seed_only) else 0
 
 
 if __name__ == "__main__":

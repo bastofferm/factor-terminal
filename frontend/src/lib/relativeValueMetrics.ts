@@ -80,8 +80,8 @@ export const RV_METRICS: Record<string, Metric> = {
     how: "US equities: Shiller's CAPE (the trailing P/E and the TIPS real yield are in the "
        + "row's detail). Europe and Japan against the US: Barclays' CAPE on both sides, the "
        + "series the value signal uses. EM: trailing distribution yields - there is no "
-       + "emerging-market P/E in the database. High yield and investment grade: the Treasury "
-       + "yield at about the index duration plus the ICE BofA OAS. TIPS: the 10-year real "
+       + "emerging-market P/E in the database. High yield and investment grade: the effective "
+       + "yield of the ICE BofA index (FRED), with its OAS in the detail. TIPS: the 10-year real "
        + "yield; IEF: the Treasury curve at 8.5 years; cash: fed funds.",
     read: "The z-scores say how unusual these levels are against each pair's history; the "
         + "levels say what they are. No forward earnings are in the database, so no forward "
@@ -140,8 +140,8 @@ export const RV_METRICS: Record<string, Metric> = {
         + "per unit of the pair's volatility.",
     how: "From the latest Ten-Year Forecasts run: long excess − w × short excess. TIPS, high "
        + "yield and investment grade are not classes there; they get the bond building block "
-       + "with the yield unchanged - real yield + the forecast's inflation, Treasury yield + "
-       + "OAS − PD × LGD.",
+       + "with the yield unchanged - real yield + the forecast's inflation, and the ICE BofA "
+       + "index's effective yield − PD × LGD.",
     read: "The anchor is the slow view the signals sit beside. Where it and the score point "
         + "opposite ways, the disagreement is the information.",
   },

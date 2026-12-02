@@ -265,6 +265,41 @@ def test_anchor_is_the_volatility_weighted_excess():
     assert prv.anchor({**view, "short": "XYZ"}, legs, 0.04) is None
 
 
+def _inputs(levels: dict) -> prv.Inputs:
+    lv = {k: pd.Series(dtype=float) for k in prv.LEVELS}
+    lv.update(levels)
+    return prv.Inputs(ret={}, income={}, levels=lv, us_curve=pd.DataFrame(), cape={},
+                      shiller=pd.DataFrame(), forecast=None, licences=[])
+
+
+def test_credit_legs_take_the_index_effective_yield():
+    idx = pd.to_datetime(["2026-11-27", "2026-11-30"])
+    levels = {"hy_ey": pd.Series([0.0810, 0.0842], idx), "ig_ey": pd.Series([0.0590, 0.0598], idx),
+              "hy_oas": pd.Series([0.0340, 0.0351], idx), "ig_oas": pd.Series([0.0094, 0.0095], idx)}
+    a = prv.Assumptions()
+    legs = prv.leg_expectations(_inputs(levels), a)
+    # The index's own yield less expected defaults: no Treasury yield at a typed-in maturity.
+    assert legs["HYG"]["expected"] == pytest.approx(0.0842 - a.hy_pd * a.lgd)
+    assert legs["LQD"]["expected"] == pytest.approx(0.0598 - a.ig_pd * a.lgd)
+    assert "effective yield" in legs["HYG"]["source"]
+    # The level column quotes the same yield, with the OAS beside it.
+    lv = prv.view_levels(prv.BY_ID["hy_vs_ig"], _inputs(levels))
+    assert [(x["leg"], x["label"]) for x in lv] == [("long", "yield"), ("long", "OAS"),
+                                                    ("short", "yield"), ("short", "OAS")]
+    assert lv[0]["value"] == 0.0842 and lv[2]["value"] == 0.0598 and lv[0]["as_of"] == "2026-11-30"
+
+
+def test_a_credit_leg_without_its_effective_yield_has_no_anchor_and_says_so():
+    from datetime import date
+    idx = pd.to_datetime(["2026-11-30"])
+    inp = _inputs({"ig_ey": pd.Series([0.0598], idx), "hy_oas": pd.Series([0.0351], idx)})
+    legs = prv.leg_expectations(inp, prv.Assumptions())
+    assert "HYG" not in legs and "LQD" in legs
+    notes = prv.caveats(inp, {"data_as_of": "2026-11-30", "forecast_run": None, "credit": None},
+                        date(2026, 12, 2))
+    assert any("effective yield is stored for HYG" in c for c in notes)
+
+
 def test_shiller_ecy_construction():
     months = pd.date_range("1900-01-31", periods=240, freq="ME")
     sh = pd.DataFrame({"cpi": 100 * 1.02 ** (np.arange(240) / 12), "gs10": 5.0, "cape": 20.0},
@@ -330,6 +365,7 @@ def test_live_run_quotes_the_plain_levels(live):
         assert first[vid]["long"]["label"] == first[vid]["short"]["label"] == "CAPE"
     hy, ig = first["hy_vs_ig"]["long"], first["hy_vs_ig"]["short"]
     assert hy["label"] == ig["label"] == "yield" and hy["value"] > ig["value"] > 0
+    assert "effective yield" in hy["source"] and "effective yield" in ig["source"]
     assert first["duration"]["short"]["label"] == "cash"
     # The TIPS real yield and the breakeven add up to about the nominal 10y.
     t = {x["label"]: x["value"] for x in lv["tips_vs_nominal"]}
