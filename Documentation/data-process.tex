@@ -1,0 +1,414 @@
+% =====================================================================
+%  The Data Process: sources, ingestion, storage and integrity.
+%  Dense by design: the reference for where every input comes from,
+%  which job moves it, and which table holds it.
+%
+%  Build:  pdflatex -interaction=nonstopmode data-process.tex  (twice)
+%  Figure: python -m scripts.build_methodology_figures data
+% =====================================================================
+\documentclass[10pt,a4paper]{article}
+\newcommand{\doctitle}{The Data Process}
+\input{methodology-preamble}
+\geometry{top=22mm,bottom=22mm,left=20mm,right=20mm}
+\setlength{\headwidth}{\textwidth}
+\hypersetup{pdftitle={The Data Process: Sources, Ingestion, Storage and Integrity},
+            pdfsubject={Data pipeline of the factor terminal}}
+\setlength{\parskip}{0.4ex}
+
+\begin{document}
+
+\begin{center}
+{\color{rule}\rule{\textwidth}{0.8pt}}\\[1.2ex]
+{\sffamily\Large\bfseries\color{navy} The Data Process}\\[0.6ex]
+{\sffamily\color{ink} Sources, Ingestion, Storage and Integrity of the Factor Terminal}\\[0.6ex]
+{\small Bastian Offermann \;·\; December 2026 \;·\; state of the database on 2 December 2026}\\[0.8ex]
+{\color{rule}\rule{\textwidth}{0.8pt}}
+\end{center}
+
+\small
+Every number in the terminal is computed from tables in one PostgreSQL database,
+\code{factors}. Six external systems feed it: the \code{xbrl\_sec} warehouse (read in
+place over \code{postgres\_fdw}), Yahoo Finance, FRED and ALFRED, three hand-loaded
+valuation files, and --- for text only --- DeepSeek. A nightly chain refreshes the
+inputs and rebuilds the factors; estimation, risk, return forecasts and relative
+value run on demand and store their results keyed by a specification hash or a run
+id. This note states, densely, where each input comes from, which job moves it under
+which rule, which table holds it, and which checks stand between a vendor's number
+and the model. The methodology documents (\emph{The Factor Risk Model},
+\emph{Ten-Year Return Forecasts}, \emph{The Relative Value Screener}) give the lineage
+of every derived quantity.
+
+\tableofcontents
+
+% =====================================================================
+\section{Architecture}
+
+Figure~\ref{fig:arch} is the whole flow: sources, the six nightly stages, the input
+and factor tables they fill, the on-demand computations and the tables they write,
+and the API that serves every page. The database is the only state the scheduled and
+the on-demand paths share; a refresh that fails leaves yesterday's panel and every
+cached result readable.
+
+\begin{figure}[htb]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+\tikzset{src/.append style={minimum width=32mm}, job/.append style={minimum width=32mm},
+         store/.append style={minimum width=40mm}}
+% sources
+\node[src] (wh) at (0,0)    {\code{xbrl\_sec} warehouse\\[-1pt]\code{postgres\_fdw}, read in place};
+\node[src] (yh) at (3.9,0)  {Yahoo Finance\\[-1pt]funds, indices, FX, trusts};
+\node[src] (fr) at (7.8,0)  {FRED / ALFRED\\[-1pt]curves, spreads, rates, NFCI};
+\node[src] (ex) at (11.7,0) {external files\\[-1pt]Shiller, Barclays, JST};
+% ingest jobs
+\node[job] (sy) at (0,-1.6)    {1 \code{sync}\\[-1pt]watermark INSERT…SELECT};
+\node[job] (iy) at (3.9,-1.6)  {2 \code{ingest\_yahoo}\\[-1pt]overlap 5, settled bars};
+\node[job] (if) at (7.8,-1.6)  {3 \code{ingest\_fred}\\[-1pt]overlap 10 d, first releases};
+\node[job] (ie) at (11.7,-1.6) {\code{ingest\_external}\\[-1pt]manual, full replace};
+% input tables
+\node[store,minimum width=78mm] (inp) at (3.9,-3.2) {\tbl{fact\_input\_return} · \tbl{fact\_input\_level} · \tbl{fact\_input\_fx}\\[-1pt]\tbl{fact\_reference\_factor} · \tbl{ref\_security}};
+\node[store] (ext) at (11.7,-3.2) {\tbl{fact\_shiller\_us} · \tbl{fact\_cape\_country}\\[-1pt]\tbl{fact\_macrohistory}};
+% gates and build
+\node[job] (lv) at (0,-4.8)   {4 liveness, calendar\\[-1pt]\tbl{ref\_instrument}, \tbl{ref\_calendar}};
+\node[job] (bf) at (3.9,-4.8) {5 \code{build\_factors}\\[-1pt]51 factors, raw + orth.};
+\node[job] (dg) at (7.8,-4.8) {6 \code{run\_diagnostics}\\[-1pt]checks, battery (advisory)};
+\node[store,minimum width=78mm] (fac) at (3.9,-6.3) {\tbl{fact\_factor\_return} · \tbl{fact\_series\_diagnostics} · \tbl{etl\_item\_state}};
+% on demand
+\node[job] (es) at (0,-7.9)   {estimation, risk, agent\\[-1pt]keyed by \code{spec\_id}};
+\node[job] (rf) at (3.9,-7.9) {return forecast\\[-1pt]ten-year blocks};
+\node[job] (rv) at (7.8,-7.9) {relative value\\[-1pt]signals, scores};
+\node[job] (ll) at (11.7,-7.9) {DeepSeek\\[-1pt]agent proposals, summary};
+\node[store,minimum width=118mm] (out) at (5.85,-9.4) {\tbl{dim\_model\_spec} · \tbl{fact\_loading*} · \tbl{fact\_regression\_meta} · \tbl{fact\_risk\_*} · \tbl{agent\_*} · \tbl{return\_forecast\_run} · \tbl{relative\_value\_*}};
+\node[res,minimum width=60mm] (api) at (5.85,-10.7) {FastAPI \code{/api/*} \;→\; Next.js pages};
+% edges
+\draw[flow] (wh)--(sy); \draw[flow] (yh)--(iy); \draw[flow] (fr)--(if); \draw[flow] (ex)--(ie);
+\draw[dflow] (sy)--(sy|-inp.north); \draw[dflow] (iy)--(inp); \draw[dflow] (if)--(if|-inp.north);
+\draw[dflow] (ie)--(ext);
+\draw[flow] (inp.south-|lv) -- (lv); \draw[flow] (lv)--(bf); \draw[flow] (bf)--(dg);
+\draw[dflow] (bf)--(fac); \draw[dflow] (dg.south)--(dg|-fac.north);
+\draw[flow] (fac.south-|es)--(es); \draw[flow] (fac.south-|rf)--(rf); \draw[flow] (fac.south-|rv)--(rv);
+\draw[flow] (ext.south)--(ext.south|-rv.north) ;
+\draw[dflow] (es)--(es|-out.north); \draw[dflow] (rf)--(rf|-out.north); \draw[dflow] (rv)--(rv|-out.north); \draw[dflow] (ll)--(ll|-out.north);
+\draw[flow] (out)--(api);
+\begin{scope}[on background layer]
+\node[lane, fit=(sy)(iy)(if)(lv)(bf)(dg)] (n) {};
+\end{scope}
+\node[lbl] at ($(n.north west)+(0.1,0.0)$) {NIGHTLY 23:00 · fails closed};
+\end{tikzpicture}}
+\caption{Sources (white), jobs (blue), tables (green) and the API (red). Stages 1--6 are
+the nightly chain; everything below it runs on request and is cached by
+\code{spec\_id} or run id. The warehouse is read over a foreign-data wrapper, never
+copied wholesale.}
+\label{fig:arch}
+\end{figure}
+
+\section{Sources}
+
+\begin{center}\footnotesize
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{22mm}>{\raggedright\arraybackslash}p{35mm}X>{\raggedright\arraybackslash}p{33mm}@{}}
+\toprule
+\textbf{Source} & \textbf{Access} & \textbf{Content} & \textbf{Lands in} \\
+\midrule
+\code{xbrl\_sec} warehouse & \code{postgres\_fdw} foreign tables in schema \tbl{warehouse\_sec} (\code{fact\_cross\_asset}, \code{dim\_cross\_asset}, \code{fact\_macro}, \code{ref\_macro\_series}, \code{fact\_fama\_french}, \code{dim\_ff\_dataset}, \code{fact\_prices\_us/jp}, \code{fact\_fx}, \code{dim\_company\_us/jp}) & cross-asset prices from 2000; ECB, MoF, BoJ, NY Fed and FRED level series; Fama-French and AQR daily factors; 5{,}376 US and 3{,}878 JP equities; FX & \tbl{fact\_input\_return} (\code{source='warehouse'}), \tbl{fact\_input\_level}, \tbl{fact\_input\_fx}, \tbl{fact\_reference\_factor}, \tbl{ref\_security} \\
+Yahoo Finance & \code{yfinance}, 4 workers, rate-limited, 4 attempts with back-off & 146 factor inputs: total-return ETFs, IGLT.L, sector funds, CurrencyShares trusts, \code{=X} pairs, VIX & \tbl{fact\_input\_return} (\code{source='yahoo'}) \\
+FRED & REST \code{fred/series/observations}, API key & 34 series: Treasury curve, TIPS, ICE BofA OAS ladder, DFF, SOFR, EFFR, OBFR, TGCR, NFCI, ANFCI, STLFSI4, T10YIE, VIXCLS & \tbl{fact\_input\_level} (\code{source='fred'}) \\
+ALFRED & \code{fred/series/vintagedates} & NFCI first releases on their publication dates & \tbl{fact\_input\_level}, \code{FRED:NFCI@release} \\
+External files & \code{data/external/}, not in git, loaded by hand & Shiller \code{ie\_data.xls} (1871--); Barclays \code{cape.csv} (1981--, 26 markets); JST R6 (1870--2020, 18 countries) & \tbl{fact\_shiller\_us}, \tbl{fact\_cape\_country}, \tbl{fact\_macrohistory}; terms in \tbl{ref\_data\_licence} \\
+DeepSeek & chat API & model-agent proposals; relative-value summaries (text only, numbers verified) & \tbl{agent\_step}, \tbl{relative\_value\_summary} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.92\textwidth]{data-coverage}
+\caption{Coverage by source, clipped at 1990 (row counts on 2 December 2026). Warehouse
+tables end on 28 October 2026: the warehouse is refreshed outside this project, while
+Yahoo and FRED inputs run to 30 November. Source: the tables named on each bar.}
+\label{fig:coverage}
+\end{figure}
+
+\section{The nightly chain}
+
+\begin{center}\footnotesize
+\begin{tabularx}{\textwidth}{@{}rl>{\raggedright\arraybackslash}p{36mm}>{\raggedright\arraybackslash}p{40mm}Xr@{}}
+\toprule
+ & \textbf{Stage} & \textbf{Reads} & \textbf{Writes} & \textbf{Rule} & \textbf{Last} \\
+\midrule
+1 & \code{sync} & \tbl{warehouse\_sec.*} & \tbl{fact\_input\_return}, \tbl{\_level}, \tbl{\_fx}, \tbl{fact\_reference\_factor}, \tbl{ref\_security}, \tbl{ref\_calendar}, \tbl{ref\_instrument} coverage & seeds registries first; watermark per key & 27\,s \\
+2 & \code{ingest\_yahoo} & Yahoo & \tbl{fact\_input\_return} & scope \code{role IN ('factor\_input','both')}, not filtered on liveness & 73\,s \\
+3 & \code{ingest\_fred} & FRED, ALFRED & \tbl{fact\_input\_level} & registered series only & 30\,s \\
+4 & liveness & \tbl{fact\_input\_return}, \tbl{fact\_input\_fx} & \tbl{ref\_instrument}, \tbl{ref\_fx\_coverage}, \tbl{ref\_calendar} & re-run of \code{sync} coverage so the gate sees today's ingests & --- \\
+5 & \code{build\_factors} & inputs, \tbl{ref\_factor} & \tbl{fact\_factor\_return}, \tbl{ref\_factor} & hierarchy order; panel cut at common as-of & 15\,s \\
+6 & \code{run\_diagnostics} & factors, instruments & \tbl{fact\_series\_diagnostics}, \tbl{etl\_item\_state} & \emph{advisory}: never stops the chain & 48\,s \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Order is dependency order and the chain \emph{fails closed}: a fatal stage stops it,
+because a factor built on half-refreshed inputs looks current and is not. The process
+exits non-zero on any fatal failure, which is what makes it safe behind a system
+scheduler. Three entry points run the same code: the Operations page
+(\code{POST /api/ops/refresh}, job \code{refresh}), the command line, and the daemon at
+23:00 local (after the US close and FRED's daily update, before midnight so the run is
+dated by the day it fetched). Times are of the run of 1 December 2026.
+
+\begin{lstlisting}
+python -m backend.pipeline.scheduler --once         # the chain now; --full ignores watermarks
+python -m backend.pipeline.scheduler                # daemon, nightly at 23:00
+\end{lstlisting}
+
+The chain does \emph{not} re-estimate loadings, re-score risk, re-run forecasts or
+back-fill a vendor restatement: the first three are on demand by design and cached by
+\code{spec\_id} or run id; the last is what \code{--full} is for.
+
+\section{Ingestion rules}
+
+\paragraph{Warehouse (\code{sync})} Every transfer is one server-side
+\code{INSERT\,…\,SELECT} over the wrapper; no row passes through Python.
+\begin{itemize}
+\item \emph{Watermark}: incremental runs take rows with \code{date > max(date)} per
+  instrument, series or currency.
+\item \emph{Own rows only}: upserts end in \code{ON CONFLICT … DO UPDATE … WHERE
+  t.source = EXCLUDED.source}, so a warehouse sync never overwrites a Yahoo row.
+\item \emph{No splices}: for an instrument another ingest maintains, the warehouse
+  supplies only history before that ingest's first row (e.g.\ \code{\^{}EVZ} before
+  2025-03-05). A splice once left 2026-10-22 without a return for 129 inputs and
+  dropped the session from the calendar.
+\item \emph{Levels}: restricted to series registered in \tbl{ref\_level\_series}
+  (53 active); \emph{reference factors}: eleven Fama-French and AQR daily datasets,
+  validation only.
+\item \emph{On demand}: \code{sync\_security} pulls one equity (\code{US:AAPL},
+  \code{JP:7203}) when it is first estimated and converts a foreign one to USD at the
+  New York close (\code{convert\_to\_base}); the equity universe (31\,M rows) is never
+  mirrored.
+\item \emph{Catalogue}: \tbl{ref\_security} (9{,}434 rows) is materialised nightly
+  because deriving coverage live aggregates two 15\,M-row tables (8\,s per keystroke).
+\end{itemize}
+
+\paragraph{Yahoo (\code{ingest\_yahoo})} Resuming at \code{max(date)+1} once stored
+intraday bars as closes and never revisited them (214 wrong returns on 2026-09-28). Now:
+\begin{itemize}
+\item the last 5 stored days are re-fetched and overwritten on every run;
+\item a bar is stored only once its exchange's session closed at least 30 minutes
+  earlier (\code{bar\_is\_final});
+\item a dividend, capital gain or split dated after the overlap anchor rescales the
+  stored history before it, since Yahoo back-adjusts on every ex-date; any other
+  difference at the anchor is a corrected price and is simply overwritten
+  (\code{restatement}, \code{RESCALE});
+\item returns are recomputed in SQL from the stored \code{adj\_close} series
+  (\code{RECOMPUTE\_RETURNS}): $r_t = \ln(A_t/A_{t-1})$.
+\end{itemize}
+
+\paragraph{FRED (\code{ingest\_fred})} Plain HTTP; the last 10 days are re-fetched;
+\code{'.'} means no observation. Weekly series in \code{RELEASE\_TIMED\_SERIES}
+(NFCI) are also fetched as ALFRED first releases and stored under their publication
+date as \code{FRED:NFCI@release} (2{,}808 rows): FRED dates a reading by the Friday
+ending its reference week, the Chicago Fed publishes the next Wednesday. Releases
+recorded more than 14 days after their reference date predate the first vintage and
+are placed 5 days after it.
+
+\paragraph{External files (\code{ingest\_external})} Downloaded by hand; each load
+replaces its source's rows (Shiller revises recent months, Barclays restates) and
+records the file's SHA-256 in \code{source\_sha}. Licence terms are rows of
+\tbl{ref\_data\_licence} and are printed beside every derived number; licensed series
+never reach the assistant.
+
+\begin{lstlisting}
+python -m backend.pipeline.sync [--full] [--security US:AAPL]
+python -m backend.pipeline.ingest_yahoo [--full] [--ticker SPY] [--overlap 5]
+python -m backend.pipeline.ingest_fred [--full] [--series SOFR]
+python -m backend.pipeline.ingest_external [shiller|barclays|jst|all]
+\end{lstlisting}
+
+\section{Conventions and gates}
+
+\begin{center}\footnotesize
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{30mm}X>{\raggedright\arraybackslash}p{38mm}@{}}
+\toprule
+\textbf{Convention} & \textbf{Rule} & \textbf{Where} \\
+\midrule
+Return & $r_t = \ln(A_t/A_{t-1})$ on the adjusted close; simple return $e^{r}-1$ kept for compounding & \tbl{fact\_input\_return.ret\_log, ret\_simple} \\
+Total return only & \code{\^{}} indices (price return) and \code{=F} futures (roll jumps) are \code{is\_total\_return = false} and never factor inputs & \tbl{ref\_instrument}, \code{seed.classify\_cross\_asset} \\
+Excess return & $x_t = r_t - \text{DFF}_{t-1}/(100\cdot252)$ & \code{transforms.to\_excess\_return} \\
+Level $\to$ return & \code{diff}, \code{log\_diff}, \code{diff\_std}, duration-scaled bond return, spread return, release event; never a level & \tbl{ref\_level\_series.transform} \\
+Base currency & USD; a foreign security converted at the NY close, every FX move counted once & \code{sync.convert\_to\_base} \\
+FX timing & Yahoo \code{=X} rows lag New York by a day from 2010-08-04; FX legs use the NY-listed CurrencyShares trusts with their deposit accrual stripped & \code{build\_factors.fx\_spot\_return} \\
+Calendar & weekday with $\ge 30\%$ of the peak count of non-crypto factor inputs; a short NYSE session is reported, not dropped silently & \tbl{ref\_calendar}, \code{trading\_calendar} \\
+Liveness & an instrument (or currency) is live if its last return is within 10 days of the newest return in the table & \tbl{ref\_instrument.is\_live}, \tbl{ref\_fx\_coverage} \\
+Forward fill & FX spot at most 5 trading days; VIX at most 3; weekly series never (release events instead) & \code{seed.FX\_FFILL\_LIMIT}, \code{ffill\_inside} \\
+Panel edge & factors cut at the earliest last date among those within 2 sessions of the newest, so every row is complete & \code{build\_factors.common\_as\_of} \\
+Orthogonalisation & trailing 504 days, refit every 21, at least 252 observations; undefined before the first fit & \tbl{fact\_factor\_return.ret\_orth} \\
+Non-finite values & NaN and $\pm\infty$ are written as NULL by every bulk insert & \code{dbsync.bulk\_insert} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Integrity checks and diagnostics}
+
+\begin{center}\footnotesize
+\begin{tabularx}{\textwidth}{@{}lX>{\raggedright\arraybackslash}p{44mm}@{}}
+\toprule
+\textbf{Check} & \textbf{Test} & \textbf{Recorded in} \\
+\midrule
+\code{check:returns} & every stored \code{ret\_log} of a factor input equals $\ln(A_t/A_{t-1})$ within $10^{-9}$ & \tbl{etl\_item\_state} (\code{job='run\_diagnostics'}) \\
+\code{check:gaps} & no factor input misses a session of its exchange (NYSE, LSE or FX holiday rules) in the window & same; on 1 December it failed on the dead \code{\^{}VXEEM} \\
+\code{check:calendar} & no NYSE session in the window fell below the calendar quorum & same \\
+Stationarity battery & ADF$\times$KPSS joint reading, Phillips-Perron, Zivot-Andrews, variance ratios, Ljung-Box, ARCH-LM, moments, coverage; full history and trailing 252 days; verdict pass / warn / fail & \tbl{fact\_series\_diagnostics}, view \tbl{v\_series\_diagnostics\_latest} (263 pass, 45 warn, 1 fail) \\
+Data health & last observation and days stale per instrument & view \tbl{v\_data\_health}, \code{GET /api/meta/data-health} \\
+Dead series & kept, flagged, never deleted: \code{\^{}TYVIX}, \code{\^{}EVZ}, \code{\^{}VXEEM}, \code{LBS=F}, \code{MATIC-USD} & \code{seed.KNOWN\_DEAD}, \tbl{ref\_instrument.is\_live} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+A failing check marks the diagnostics run \code{partial} but, being advisory, does not
+stop the chain; the estimator reads the stationarity verdicts itself and drops a
+factor that fails.
+
+\section{Storage}
+
+\subsection{Table inventory}
+
+\begingroup\footnotesize
+\setlength{\LTleft}{0pt}\setlength{\LTright}{0pt}
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{40mm}r>{\raggedright\arraybackslash}p{57mm}>{\raggedright\arraybackslash}p{38mm}@{}}
+\toprule
+\textbf{Table} & \textbf{Rows} & \textbf{Key and content} & \textbf{Written by} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Table} & \textbf{Rows} & \textbf{Key and content} & \textbf{Written by} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\multicolumn{4}{@{}l}{\textit{Reference}} \\
+\tbl{ref\_factor\_block} & 10 & block id, name, order & migrations 001, 017 \\
+\tbl{ref\_factor} & 51 & factor id; construction JSONB, level, targets, role, version & \code{build\_factors.upsert\_registry} \\
+\tbl{ref\_instrument} & 260 & instrument id; source table, class, currency, total return, role, liveness, coverage & \code{sync.seed\_instruments}, \code{refresh\_coverage} \\
+\tbl{ref\_level\_series} & 56 & series id; category, unit, transform, tenor, curve & \code{sync.seed\_level\_series} \\
+\tbl{ref\_security} & 9{,}434 & every security the warehouse can price & \code{sync.refresh\_security\_catalogue} \\
+\tbl{ref\_calendar} & 8{,}285 & date; trading day, instruments reporting & \code{sync.rebuild\_calendar} \\
+\tbl{ref\_fx\_coverage} & 47 & currency; coverage, liveness & \code{sync.refresh\_fx\_coverage} \\
+\tbl{ref\_data\_licence} & 3 & licence, attribution, restriction per external source & migration 019 \\
+\tbl{ref\_cma\_external} & 0 & published CMAs per source, date, class & \code{POST /api/returns/cma-external} \\
+\multicolumn{4}{@{}l}{\textit{Inputs}} \\
+\tbl{fact\_input\_return} & 1{,}293{,}285 & (instrument, date); close, adj.\ close, simple and log return, volume, currency, source & \code{sync}, \code{ingest\_yahoo} \\
+\tbl{fact\_input\_level} & 272{,}976 & (series, date); value, source & \code{sync}, \code{ingest\_fred} \\
+\tbl{fact\_input\_fx} & 278{,}094 & (currency, date); USD per unit & \code{sync.sync\_fx} \\
+\tbl{fact\_reference\_factor} & 456{,}106 & (dataset, factor, date); return & \code{sync.sync\_reference\_factors} \\
+\tbl{fact\_shiller\_us} & 1{,}870 & month; S\&P price, dividends, earnings, CPI, GS10, real series, CAPE, bond returns & \code{ingest\_external} \\
+\tbl{fact\_cape\_country} & 12{,}266 & (country, month, source); CAPE (Barclays and Shiller US) & \code{ingest\_external} \\
+\tbl{fact\_macrohistory} & 33{,}038 & (iso, year, variable, release); JST value & \code{ingest\_external} \\
+\multicolumn{4}{@{}l}{\textit{Factors and diagnostics}} \\
+\tbl{fact\_factor\_return} & 259{,}475 & (factor, date); \code{ret\_log}, \code{ret\_excess}, \code{ret\_orth} & \code{build\_factors} \\
+\tbl{fact\_factor\_build} & 0 & per-build provenance (schema only) & --- \\
+\tbl{fact\_series\_diagnostics} & 3{,}886 & (series, type, as-of, window); battery and verdict & \code{run\_diagnostics} \\
+\multicolumn{4}{@{}l}{\textit{Estimation and risk (keyed by \code{spec\_id})}} \\
+\tbl{dim\_model\_spec} & 52 & specification hash and every setting & \code{run\_estimation}, agent \\
+\tbl{fact\_loading} & 703{,}460 & (spec, instrument, window end, factor); $\beta$, se, $t$, $p$, VIF & \code{run\_estimation} \\
+\tbl{fact\_loading\_cov} & 29{,}082 & (spec, instrument, window end); covariance of $\hat\beta$ & \code{run\_estimation} \\
+\tbl{fact\_regression\_meta} & 29{,}082 & per window: fit, collinearity, residual tests, stability & \code{run\_estimation} \\
+\tbl{fact\_risk\_forecast} & 79{,}085 & (spec, instrument, date, horizon, method); predicted, realised, VaR, ES, benchmarks, reliability & \code{run\_risk} \\
+\tbl{fact\_risk\_backtest} & 57 & per sample and scope: bias, MZ, coverage, QLIKE, DM & \code{run\_risk} \\
+\tbl{fact\_factor\_cov}, \tbl{\_meta} & 0 & persisted $\Sigma_F$ (schema only; recomputed on request) & --- \\
+\tbl{fact\_specific\_risk}, \tbl{fact\_risk\_contribution}, \tbl{fact\_residual\_pca} & 0 & schema only; served by the API & --- \\
+\tbl{fact\_portfolio\_backtest} & 275 & (run, config, portfolio); metrics JSONB & \code{run\_portfolio} \\
+\tbl{agent\_run}, \tbl{agent\_candidate}, \tbl{agent\_step} & 32 / 951 / 1{,}590 & agent runs, scored candidates, trace & model agent \\
+\multicolumn{4}{@{}l}{\textit{Return side}} \\
+\tbl{return\_forecast\_run} & 5 & run id; assumptions JSONB, result JSONB & \code{return\_forecast.run} \\
+\tbl{relative\_value\_run} & 5 & run id; data as-of, anchor run, assumptions, result & \code{relative\_value.run} \\
+\tbl{relative\_value\_summary} & 2 & checked DeepSeek summary per run & \code{app/ai/summarise} \\
+\multicolumn{4}{@{}l}{\textit{Operations}} \\
+\tbl{etl\_run} & 327 & run id, job, mode, status, scope, rows, failures, error & every job (\code{dbsync.etl\_run}) \\
+\tbl{etl\_item\_state} & 617 & (job, item); status, date range, rows, error & every job \\
+\tbl{stage\_return}, \tbl{stage\_level} & 0 & run-scoped staging, deleted with the run & ingests \\
+\tbl{chat\_thread}, \tbl{chat\_message} & 0 & assistant threads with the grounding each answer saw & \code{/api/chat} \\
+\end{longtable}
+\endgroup
+
+\subsection{How the tables connect}
+
+\begin{figure}[h]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+\tikzset{store/.append style={minimum width=36mm, minimum height=7mm},
+         key/.style={fc, font=\sffamily\tiny, text=muted, fill=white, inner sep=1pt}}
+% reference (x = 0), inputs (x = 5.4), factors (x = 10.8), estimation (x = 16.6)
+\node[store] (ri) at (0,0)      {\tbl{ref\_instrument}};
+\node[store] (rl) at (0,-1.4)   {\tbl{ref\_level\_series}};
+\node[store] (rfac) at (0,-2.8) {\tbl{ref\_factor}};
+\node[store] (ir) at (5.4,0)    {\tbl{fact\_input\_return}};
+\node[store] (il) at (5.4,-1.4) {\tbl{fact\_input\_level}};
+\node[store] (cal) at (5.4,-2.8){\tbl{ref\_calendar}};
+\node[store] (fr) at (10.8,-1.4){\tbl{fact\_factor\_return}};
+\node[store] (ds) at (10.8,-2.8){\tbl{fact\_series\_diagnostics}};
+\node[store] (sp) at (16.6,0)   {\tbl{dim\_model\_spec}};
+\node[store,minimum width=50mm] (lo) at (16.6,-1.4) {\tbl{fact\_loading} · \tbl{fact\_loading\_cov}\\[-1pt]\tbl{fact\_regression\_meta}};
+\node[store] (rk) at (16.6,-2.8){\tbl{fact\_risk\_forecast}};
+\node[store] (bt) at (16.6,-4.2){\tbl{fact\_risk\_backtest}};
+\node[store] (rfr) at (5.4,-4.2){\tbl{return\_forecast\_run}};
+\node[store] (rvr) at (10.8,-4.2){\tbl{relative\_value\_run}};
+% keys
+\draw[flow] (ri)--node[key,above=1pt]{\code{instrument\_id}}(ir);
+\draw[flow] (rl)--node[key,above=1pt]{\code{series\_id}}(il);
+\draw[flow] (ir.east)--++(0.9,0)|-($(fr.west)+(0,0.15)$);
+\draw[flow] (il)--(fr);
+\draw[flow] (cal.east)--++(0.9,0)|-($(fr.west)+(0,-0.15)$);
+\draw[flow] (rfac.west)--++(-0.4,0)|-(0,0.9)-|node[key,pos=0.25,above=1pt]{\code{factor\_id}}(fr.north);
+\draw[flow] (fr)--(ds);
+\draw[flow] (fr)--node[key,above=1pt]{\code{factor\_id}}(lo);
+\draw[flow] (sp)--node[key,right=2pt]{\code{spec\_id}}(lo);
+\draw[flow] (lo)--(rk); \draw[flow] (rk)--(bt);
+\draw[flow] (rfr)--node[key,above=1pt]{\code{forecast\_run\_id}}(rvr);
+\end{tikzpicture}}
+\caption{The main keys between tables. Every estimation and risk table carries
+\code{spec\_id} with \code{ON DELETE CASCADE} from \tbl{dim\_model\_spec}; a relative
+value run names the forecast run it was anchored on. The two run tables read the input
+tables directly and store their results as JSON.}
+\label{fig:keys}
+\end{figure}
+
+\section{Run state and provenance}
+
+\begin{itemize}
+\item \tbl{etl\_run}: one row per job run (\code{running}, \code{succeeded},
+  \code{failed}, \code{partial}); a run with any failed item ends \code{partial} and
+  the job exits non-zero --- the source warehouse's CLIs exit 0 on partial failure,
+  which makes them unsafe to schedule.
+\item \tbl{etl\_item\_state}: one row per (job, item) --- an instrument, a series, a
+  factor, a check --- with the date range and rows it moved and its error, so a
+  partial failure is resumed rather than re-run. Items no longer in scope are pruned.
+\item \code{spec\_id}: SHA-256 of the canonical specification; a repeated request is a
+  table read, and every stored loading or forecast can be traced to its settings.
+\item Run tables (\tbl{return\_forecast\_run}, \tbl{relative\_value\_run}) store the
+  assumptions next to the result; summaries store the hash of what the model was
+  shown (\code{payload\_sha}); external loads store the file's SHA-256.
+\end{itemize}
+
+\section{Operations and known hazards}
+
+\begin{itemize}
+\item \textbf{Launcher.} \code{start.bat} starts the API and the web app, checks that
+  every page's assets resolve (a rebuilt frontend otherwise serves HTML pointing at
+  deleted chunks), prints the age of each data layer and of the external files, and
+  re-scores relative value once when its code changes.
+\item \textbf{Full rebuild.} \code{--full} (or the secondary button) ignores watermarks;
+  needed after a schema change or a vendor restatement.
+\item \textbf{Migrations.} \code{sql/001}--\code{020}, idempotent, applied in order by
+  \code{pipeline/apply\_schema.py}, fail-fast; additive only, because worktrees and the
+  main checkout share one database.
+\item \textbf{Shared-database hazards.} A \code{build\_factors} run from an old branch
+  can revert newer constructions (\code{fx\_jpy}, \code{fx\_carry}, \code{rt\_uk});
+  \code{seed\_level\_series} from a branch without \code{RETURN\_INPUT\_LEVELS}
+  deactivates the ACM series.
+\item \textbf{Warehouse lag.} Euro-area and Japanese curves, BoJ and ECB rates and the
+  warehouse FX table are refreshed outside this project; on 2 December 2026 they end on
+  28--29 October and the six FX currencies show as not live in
+  \tbl{ref\_fx\_coverage}.
+\item \textbf{Timing.} Before trusting the newest days or a cross-region result, check
+  them against an NY-close ETF; any ingest fix needs an overlap re-fetch.
+\end{itemize}
+
+\end{document}
