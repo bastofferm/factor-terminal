@@ -252,7 +252,11 @@ def fetch(full: bool = False, only: str | None = None, scope: str = "registered"
 
     default_start = datetime.strptime(s.default_start, "%Y-%m-%d").date()
 
-    prune_items(JOB, targets + release_timed)
+    # Only a run over every series knows which items are obsolete. With --series
+    # the target list is one series, and pruning against it deleted the run state
+    # of all the others.
+    if not only:
+        prune_items(JOB, targets + release_timed)
 
     with connect() as conn, conn.cursor() as cur:
         cur.execute(

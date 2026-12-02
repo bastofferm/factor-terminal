@@ -403,7 +403,10 @@ def fetch(full: bool = False, only: str | None = None, scope: str = "factors",
         )
         ccy = dict(cur.fetchall())
 
-    prune_items(JOB, tickers)
+    # With --ticker the list is one instrument; pruning against it would delete
+    # the run state of every other one.
+    if not only:
+        prune_items(JOB, tickers)
     skip = set() if full else _settled_today(tickers)
     todo = [t for t in tickers if t not in skip]
     if skip:
