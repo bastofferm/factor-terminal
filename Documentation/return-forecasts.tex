@@ -1,0 +1,952 @@
+% =====================================================================
+%  Ten-Year Return Forecasts: building blocks, return vectors and their
+%  track record, with the data lineage of every quantity.
+%
+%  Build:  pdflatex -interaction=nonstopmode return-forecasts.tex  (twice)
+%  Figures: python -m scripts.build_methodology_figures returns
+%
+%  The narrative companion is return-forecasts.md (22 October 2026).
+% =====================================================================
+\documentclass[11pt,a4paper]{article}
+\newcommand{\doctitle}{Ten-Year Return Forecasts}
+\input{methodology-preamble}
+\hypersetup{pdftitle={Ten-Year Return Forecasts: Building Blocks, Return Vectors and Track Record},
+            pdfsubject={Capital market assumptions from building blocks}}
+
+\begin{document}
+
+\titlepagex{Ten-Year Return Forecasts}
+{Building Blocks, Return Vectors, a Strategic Covariance\\[0.4ex]
+ and a Track Record on 150 Years of Data}
+{December 2026}
+{%
+The terminal's return side forecasts the compound annual return of twelve risky asset
+classes and cash over ten years, in the way published capital market assumptions are
+built: each expected return is a sum of blocks --- income, real growth, inflation and a
+valuation change for equities; yield, roll-down, a price effect and default losses
+for bonds --- each a number with a source and a date. Around the blocks sit a strategic
+covariance estimated on monthly fund returns since 2000, a Monte Carlo band over the
+assumptions and a decade of return noise, the reverse-optimised return vectors of the
+market, 1/N and minimum-variance portfolios, a two-stage blend of ``conviction'' and
+``concern'' vectors, long-only frontiers and a perspectives matrix that scores every
+portfolio under every vector. A ten-year forecast cannot be judged on the terminal's
+own fund histories, so the method is backtested on Shiller's US data from 1871 and on
+the Jord\`a-Schularick-Taylor panel of sixteen countries. Every definition is
+followed by its data lineage: the publisher, the tables read, the table and column
+that hold the result, and the code.}
+
+\newpage
+\pagenumbering{roman}
+\setcounter{tocdepth}{2}
+{\hypersetup{linkcolor=ink}\small\tableofcontents}
+\newpage
+\pagenumbering{arabic}
+
+% =====================================================================
+\section{Introduction}
+
+\subsection{Why ten years}
+
+Over one year the relation between valuation and the following return is close to
+nil; over a decade it is strong enough to matter. A realised return is income plus a
+change in valuation, and the valuation change that made the last decade good is
+already in the price and lowers the next one: a perpetual bond bought at 100 with a
+coupon of 10 that rises to 200 has returned 110\% and now yields 5\%. The page
+therefore shows no one-year forecast, keeps the historical average as the rear-view
+mirror it is, and builds the forward view from quantities observable today.
+
+The risk model is unchanged by any of this and shares none of its covariance
+settings: the risk page answers ``how risky is this tomorrow'', this page ``how do
+these move together over a decade''.
+
+\subsection{Notation}
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Symbol & Meaning \\
+\midrule
+$k$ & asset class, $k = 1,\dots,12$ risky, plus cash \\
+$H$ & horizon, 10 years \\
+$g_k$ & expected compound (geometric) annual return \\
+$\mu_k$ & expected arithmetic annual return; $\mu^{e}_k = \mu_k - c$ excess over cash \\
+$c$ & expected average cash rate over the horizon \\
+$\Sigma$ & strategic covariance of annual log returns \\
+$T_\tau$ & reversion period of a valuation ratio (years) \\
+$\mathrm{CAPE}^{\star}$ & valuation norm (target) \\
+$y_0,\ y_H$ & yield today and at the end of the horizon \\
+$D$ & modified duration \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+All figures are in US dollars and in decimals per year unless marked. The blocks add
+to an approximate compound return --- exact in logs, good to second order in simple
+returns, the convention of every published building-block model.
+
+\subsection{The computation}
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+\tikzset{src/.append style={minimum width=36mm}, job/.append style={minimum width=44mm},
+         store/.append style={minimum width=50mm, minimum height=7mm}}
+% inputs, left
+\node[src] (lv) at (0,0.2)   {curves, rates, spreads\\[-1pt]\tbl{fact\_input\_level}};
+\node[src] (sh) at (0,-1.1)  {Shiller, Barclays CAPE\\[-1pt]\tbl{fact\_shiller\_us} · \tbl{fact\_cape\_country}};
+\node[src] (px) at (0,-2.4)  {fund closes, adj.\ closes\\[-1pt]\tbl{fact\_input\_return}};
+\node[src] (cm) at (0,-3.7)  {published CMAs\\[-1pt]\tbl{ref\_cma\_external}};
+% steps, centre
+\node[job] (bb) at (5.2,0)    {1 \ building blocks $g_k$\\[-1pt]income, growth, inflation, valuation; bonds};
+\node[job] (sc) at (5.2,-1.3) {2 \ strategic $\Sigma$\\[-1pt]monthly fund returns since 2000};
+\node[job] (ve) at (5.2,-2.6) {3 \ arithmetic $\mu$, return vectors\\[-1pt]BB, history, CMAs, implied};
+\node[job] (bl) at (5.2,-3.9) {4 \ two-stage blend\\[-1pt]conviction · concern};
+\node[job] (fr) at (5.2,-5.2) {5 \ frontiers, max Sharpe\\[-1pt]perspectives matrix};
+\node[job] (mc) at (5.2,-6.5) {6 \ Monte Carlo band\\[-1pt]20{,}000 paths};
+% the run, right
+\node[store] (k1) at (11,0)    {\code{blocks[k]}, \code{meta}, \code{cash}};
+\node[store] (k2) at (11,-1.3) {\code{covariance}, \code{blocks[k].vol}};
+\node[store] (k3) at (11,-2.6) {\code{vectors}, \code{lambda}, \code{composites}};
+\node[store] (k4) at (11,-3.9) {\code{vectors['blend']}};
+\node[store] (k5) at (11,-5.2) {\code{frontiers}, \code{portfolios}, \code{matrix}};
+\node[store] (k6) at (11,-6.5) {\code{blocks[k].band}, \code{portfolios[*].band}};
+\begin{scope}[on background layer]
+\node[lane, fit=(k1)(k6)] (run) {};
+\end{scope}
+\node[lbl] at ($(run.north west)+(0.1,0.0)$) {\tbl{return\_forecast\_run.result}};
+% track record, bottom
+\node[src] (ex) at (0,-8.2) {Shiller, JST R6, Barclays\\[-1pt]\tbl{fact\_macrohistory} and the above};
+\node[job] (tr) at (5.2,-8.2) {track record\\[-1pt]US 1901--, bonds, 16 countries};
+\node[res, minimum width=50mm] (api) at (11,-8.2) {\code{GET /api/returns/track-record}\\[-1pt]cached, not persisted};
+% edges
+\draw[flow] (lv.east) -- (bb.west);
+\draw[flow] (sh.east) -- ++(0.6,0) |- ($(bb.west)+(0,-0.18)$);
+\draw[flow] (px.east) -- ++(1.0,0) |- ($(bb.west)+(0,0.18)$);
+\draw[flow] (px.east) -- ++(1.0,0) |- (sc.west);
+\draw[flow] (cm.east) -- ++(1.3,0) |- (ve.west);
+\foreach \p/\q in {bb/sc, sc/ve, ve/bl, bl/fr, fr/mc} {\draw[flow] (\p) -- (\q);}
+\foreach \p/\q in {bb/k1, sc/k2, ve/k3, bl/k4, fr/k5, mc/k6} {\draw[dflow] (\p) -- (\q);}
+\draw[flow] (ex) -- (tr); \draw[dflow] (tr) -- (api);
+\end{tikzpicture}}
+\caption{The ten-year forecast. Each step (blue) uses the inputs on the left and the
+results above it, and writes its part of the run's JSON result (green); the run's
+assumptions are stored beside it in \tbl{return\_forecast\_run.assumptions}. The track
+record is recomputed when a source file is reloaded and is served from memory.}
+\label{fig:flow}
+\end{figure}
+
+% =====================================================================
+\section{Data}
+\label{sec:data}
+
+The factors database holds no fundamentals, and the warehouse's company-level market
+capitalisations are historically wrong (split-adjusted price times as-reported
+shares), so index-level valuation history comes from three files loaded by hand.
+Table~\ref{tab:sources} lists every input.
+
+\begin{table}[htbp]
+\centering
+\caption{Inputs of the ten-year forecast and where they are stored.}
+\label{tab:sources}
+\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{33mm}>{\raggedright\arraybackslash}p{42mm}X@{}}
+\toprule
+\textbf{Input} & \textbf{Publisher, series} & \textbf{Table} \\
+\midrule
+Fund closes and adjusted closes & Yahoo Finance; warehouse & \tbl{fact\_input\_return}\code{(close, adj\_close, ret\_log)} \\
+US Treasury curve & FRED \code{DGS1MO}--\code{DGS30} & \tbl{fact\_input\_level} $\bowtie$ \tbl{ref\_level\_series} (\code{curve\_id='US\_TSY'}) \\
+Euro-area AAA curve & ECB \code{BUND\_1Y}--\code{30Y} (warehouse) & same, \code{'EA\_AAA'} \\
+JGB curve & Japanese Ministry of Finance (warehouse) & same, \code{'JP\_JGB'} \\
+Policy and cash rates & FRED \code{DFF}; ECB \code{DFR}; BoJ \code{IR01\_OCRT} & \tbl{fact\_input\_level} \\
+10-year breakeven & FRED \code{T10YIE} & \tbl{fact\_input\_level} \\
+Term premium & NY Fed ACM \code{ACM\_TP10} & \tbl{fact\_input\_level} (\code{NYFED:ACM\_TP10}) \\
+IG option-adjusted spread & FRED \code{BAMLC0A0CM} (from 2023) & \tbl{fact\_input\_level} \\
+US market, 1871--2026 & Shiller, \code{ie\_data.xls} & \tbl{fact\_shiller\_us} (1{,}870 months) \\
+Country CAPE, 1981--2026 & Barclays Indices, \code{cape.csv} & \tbl{fact\_cape\_country} (10{,}516 rows, 26 markets) \\
+Macrohistory, 1870--2020 & Jord\`a-Schularick-Taylor R6 & \tbl{fact\_macrohistory} (33{,}038 rows, 18 countries) \\
+Published CMAs & typed in by hand & \tbl{ref\_cma\_external} \\
+Licence terms & --- & \tbl{ref\_data\_licence} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\lineage{Shiller (no licence; the disclaimer puts the risk of use on the user);
+Barclays Indices (internal use only, no redistribution); JST R6 (CC BY-NC-SA 4.0).}
+{Files in \code{data/external/} (not in git): \code{ie\_data.xls},
+\code{cape.csv}, \code{JSTdatasetR6.xlsx}.}
+{\tbl{fact\_shiller\_us}\code{(month, price, dividend, earnings, cpi, gs10,
+real\_price, real\_dividend, real\_tr\_price, real\_earnings, cape, tr\_cape,
+bond\_tr\_gross, real\_bond\_tr, source\_sha)};
+\tbl{fact\_cape\_country}\code{(country, month, cape, source, source\_sha)};
+\tbl{fact\_macrohistory}\code{(iso, country, year, variable, value, release)};
+\tbl{ref\_data\_licence}\code{(source, licence, attribution, restriction)}.}
+{\code{pipeline/ingest\_external.py: load\_shiller, load\_barclays,
+load\_macrohistory} (each load replaces its source's rows).}
+
+Licensed series never reach the assistant; only derived forecasts do. Barclays' US
+CAPE sits on average 0.66 points above Shiller's over 1981--2026, with a correlation
+of 0.983.
+
+% =====================================================================
+\section{Asset classes}
+
+Each class is represented by a fund whose total-return history stands for it
+(Table~\ref{tab:classes}). Composite funds are mapped onto the classes: \code{IVV} and
+\code{GSG} one to one, \code{VT} and \code{ACWI} by a returns-based style regression
+(Section~\ref{sec:style}).
+
+\begin{table}[htbp]
+\centering
+\caption{The thirteen classes. Maturity is where a bond fund sits on its curve.}
+\label{tab:classes}
+\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{Key} & \textbf{Class} & \textbf{Fund} & \textbf{Kind, maturity} \\
+\midrule
+\code{us\_equity} & US equities & SPY & equity \\
+\code{europe\_equity} & European equities & VGK & equity \\
+\code{japan\_equity} & Japanese equities & EWJ & equity \\
+\code{em\_equity} & Emerging-market equities & EEM & equity \\
+\code{us\_reit} & US REITs & VNQ & REIT \\
+\code{ust\_intermediate} & US Treasuries 7--10y & IEF & government, 8.5y \\
+\code{ust\_long} & US Treasuries 20y+ & TLT & government, 25y \\
+\code{us\_aggregate} & US aggregate bonds & AGG & aggregate, 8y \\
+\code{intl\_bonds\_hedged} & International bonds, USD-hedged & BNDX & international, 8.5y \\
+\code{em\_bonds} & EM sovereign bonds (USD) & EMB & EM bond, 11y \\
+\code{commodities} & Commodities & DBC & commodity \\
+\code{gold} & Gold & GLD & gold \\
+\code{cash} & Cash & --- & cash \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% =====================================================================
+\section{Equity building blocks}
+\label{sec:equity}
+
+\eqn{g_k = \underbrace{d_k}_{\text{income}} + \underbrace{b_k}_{\text{net buybacks}}
++ \underbrace{\gamma_k}_{\text{real growth}} + \underbrace{\pi}_{\text{inflation}}
++ \underbrace{v_k}_{\text{valuation}} . \label{eq:equity}}
+
+\subsection{Income}
+
+The trailing distribution yield of a fund over $w = 252$ days is the gap between its
+total return and its price return, which needs no dividend table:
+
+\eqn{d^{\text{trail}}_t = \exp\Bigl[\ln\frac{A_t}{A_{t-w}} - \ln\frac{P_t}{P_{t-w}}\Bigr] - 1,
+\qquad d_k = \operatorname{median}\bigl\{d^{\text{trail}}_s : s \in (t-756,\,t]\bigr\},}
+
+with $A$ the adjusted and $P$ the unadjusted close. The three-year median ignores a
+special distribution (one payment lifts a year of trailing values, a third of the
+window) while a lasting change in payout moves the level within eighteen months.
+
+\lineage{Fund distributions as embedded in Yahoo's adjusted close.}
+{\tbl{fact\_input\_return}\code{(close, adj\_close)} for SPY, VGK, EWJ, EEM, VNQ, EMB.}
+{\tbl{return\_forecast\_run.result}: \code{blocks[k].income}, with the source in
+\code{blocks[k].sources}.}
+{\code{core/returns.py: income\_yield, smoothed\_income\_yield};
+\code{pipeline/return\_forecast.py: load\_inputs, build\_blocks}.}
+
+\subsection{Net buybacks}
+
+$b_k = 0$ by default: in aggregate, issuance has offset repurchases for most of the
+record \citep{brightman2012}. The value is an assumption
+(\code{Assumptions.net\_buyback}) stored with each run.
+
+\subsection{Real growth per share}
+
+Real earnings per share swing by a third in a single year (1921, 2009), so growth is
+measured between decade averages at both ends of Shiller's record:
+
+\eqn{\gamma = \frac{\ln\overline{E}_{\text{last 120 m}} - \ln\overline{E}_{\text{first 120 m}}}
+{\Delta\text{years between their midpoints}},\qquad
+\operatorname{se}(\gamma) = \frac{\operatorname{sd}(\gamma_{\text{dec}})}{\sqrt{n_{\text{dec}}}},}
+
+with $\gamma_{\text{dec}}$ the growth rates of non-overlapping decades of the
+120-month average. On the run of 27 October 2026, $\gamma = 1.89\%$ with a standard
+error of 0.58\% over 14 decades. REITs, which pay out about 90\% of earnings, get
+$\gamma = 0$.
+
+\lineage{Shiller, real earnings per share 1871--2026.}
+{\tbl{fact\_shiller\_us.real\_earnings}.}
+{\tbl{return\_forecast\_run.result}: \code{meta.real\_growth}\code{(value, se, decades,
+from, to)} and \code{blocks[k].real\_growth}.}
+{\code{pipeline/return\_forecast.py: real\_growth\_from\_shiller}.}
+
+\subsection{Inflation}
+
+$\pi$ is the 10-year breakeven, $\text{T10YIE}/100$ (2.35\% on 14 October 2026).
+Because the forecast is in dollars, a foreign market's local inflation and its
+currency's expected depreciation cancel under relative purchasing-power parity, and
+the dollar breakeven applies to every class.
+
+\lineage{FRED \code{T10YIE}.}
+{\tbl{fact\_input\_level} (\code{series\_id = 'FRED:T10YIE'}), latest value.}
+{\tbl{return\_forecast\_run.result}: \code{meta.inflation}, \code{blocks[k].inflation}.}
+{\code{pipeline/return\_forecast.py: \_latest\_level, build\_blocks}.}
+
+\subsection{Valuation}
+\label{sec:valuation}
+
+A ratio is assumed to move linearly in logs from today's level toward a norm over
+$T_\tau$ years. Within a horizon of $H$ years the fraction
+$\min(H,T_\tau)/T_\tau$ of the gap closes, so the average annual log change is
+
+\eqn{v = \frac{\min(H,T_\tau)}{T_\tau}\cdot\frac{\ln\mathrm{CAPE}^{\star} - \ln\mathrm{CAPE}_0}{H} .
+\label{eq:drift}}
+
+With $T_\tau = 15$ and $H = 10$ two thirds of the gap closes. The norm is a geometric
+mean (\code{mean\_log}) or a median of logs (\code{median\_log}) over a sample from a
+chosen year:
+
+\eqn{\mathrm{CAPE}^{\star} = \exp\Bigl(\tfrac{1}{n}\textstyle\sum_{m\ge m_0}\ln\mathrm{CAPE}_m\Bigr)
+\quad\text{or}\quad \exp\bigl(\operatorname{median}_{m\ge m_0}\ln\mathrm{CAPE}_m\bigr).}
+
+Ratios are averaged in logs because they are multiplicative (a CAPE of 40 and one of
+10 average to 20, not 25), and the median is used for Barclays' series because
+Japan's sample holds the 1989 bubble.
+
+\begin{center}\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+Class & Measure & Norm & Samples drawn by the band \\
+\midrule
+US equities & Shiller CAPE & geometric mean & since 1881, 1950, 1990 \\
+Europe, Japan & Barclays CAPE & median of logs & since 1982, 1995, 2005 \\
+EM equities, REITs & dividend yield (inverse) & geometric mean & since fund start; last 10 years \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+For a yield ratio the multiple is its inverse,
+$v = \tfrac{\min(H,T_\tau)}{T_\tau}\bigl(\ln(1/d^\star) - \ln(1/d_0)\bigr)/H$, so a
+yield above its norm means a market below its norm and a positive drift. The
+dividend-yield drift is counted with weight \code{dy\_valuation\_weight} (default 1;
+0 is the ``no valuation view'' of \citet{brightman2012}).
+
+\lineage{Shiller (US CAPE); Barclays Indices (Europe, Japan CAPE); fund
+distributions (EM, REITs).}
+{\tbl{fact\_shiller\_us.cape}; \tbl{fact\_cape\_country}\code{(country IN ('Europe',
+'Japan'), source = 'barclays')}; \tbl{fact\_input\_return} (EEM, VNQ).}
+{\tbl{return\_forecast\_run.result}: \code{blocks[k].valuation}, the current ratio and
+every sample's norm in \code{blocks[k].check}\code{(cape, targets, licence)}.}
+{\code{core/returns.py: valuation\_target, multiple\_drift, yield\_drift};
+\code{pipeline/return\_forecast.py: build\_blocks}.}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{ret-cape}
+\caption{Valuation and its norms. Left: Shiller's US CAPE since 1881 with the three
+geometric-mean norms the band draws among. Right: Barclays' CAPE for Europe and Japan
+with their medians since 1982. Source: \tbl{fact\_shiller\_us.cape},
+\tbl{fact\_cape\_country}.}
+\label{fig:cape}
+\end{figure}
+
+% =====================================================================
+\section{Bond, cash and real-asset blocks}
+\label{sec:bonds}
+
+\subsection{A constant-duration bond fund}
+
+A fund held at constant maturity $M$ whose yield moves linearly from $y_0$ to $y_H$
+earns on average the mean of the two yields, the roll-down it collects as its bonds
+age down the curve, the price effect of the yield change spread over the horizon, less
+expected default losses:
+
+\eqn{g = \underbrace{\tfrac12(y_0+y_H)}_{\text{income}}
+\;\underbrace{-\;D\,\frac{y_H-y_0}{H}}_{\text{valuation}}
+\;+\;\underbrace{\rho - \ell}_{\text{other}},\qquad
+D = \frac{1-(1+y)^{-M}}{y},
+\label{eq:bond}}
+
+with the modified duration of a par bond with an annual coupon. The yield at a
+maturity is interpolated linearly on the latest curve (flat beyond its ends, tenors
+no more than ten days older than the newest print), and the roll-down is the gain of a
+bond priced one year later at the shorter maturity on an unchanged curve:
+
+\eqn{y(M) = \operatorname{interp}\bigl(M;\ \{T_j\},\{y_j\}\bigr),\qquad
+\rho = D\,\bigl(y(M) - y(M-1)\bigr).}
+
+By default $y_H = y_0$: the starting yield is the forecast, which is why bond
+forecasts have a far better record than equity ones (Section~\ref{sec:track}).
+
+\lineage{FRED Treasury curve; ECB AAA curve; MoF JGB curve.}
+{\tbl{fact\_input\_level} $\bowtie$ \tbl{ref\_level\_series}\code{(curve\_id,
+tenor\_years)}, the latest value per tenor.}
+{\tbl{return\_forecast\_run.result}: \code{blocks[k].income, valuation, other} and
+\code{blocks[k].sources} (yield, duration, roll-down as text).}
+{\code{core/returns.py: bond\_return, interpolate\_yield, rolldown};
+\code{pipeline/return\_forecast.py: \_curve, par\_duration, build\_blocks}.}
+
+\subsection{The classes}
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Class & Yield $y_0$ and adjustments \\
+\midrule
+IEF, TLT & Treasury yield at 8.5y and 25y; roll-down on today's curve \\
+AGG & Treasury at 8y $+\ 0.30\times\text{OAS}_{\text{IG}}$; loss $\ell = 0.30\times0.10\%$ \\
+BNDX & $0.7\times$ euro-area AAA $+\ 0.3\times$ JGB at 8.5y, each hedged into dollars \\
+EMB & the fund's smoothed distribution yield; loss $\ell = 1.0\%$ (no EM spread series) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+A hedged investor earns the foreign yield plus the short-rate differential the
+forward points pay:
+
+\eqn{y^{\text{hedged}} = y^{\text{foreign}}(M) + \bigl(r^{\text{USD}}_{\text{short}} - r^{\text{foreign}}_{\text{short}}\bigr),}
+
+with the effective federal funds rate against the ECB deposit facility rate and the
+Bank of Japan's call rate.
+
+\lineage{FRED \code{BAMLC0A0CM}, \code{DFF}; ECB \code{DFR}; BoJ \code{IR01\_OCRT}.}
+{\tbl{fact\_input\_level} (\code{FRED:BAMLC0A0CM}, \code{FRED:DFF},
+\code{ECB:DFR}, \code{BOJ:IR01\_OCRT}); curves as above; \tbl{fact\_input\_return}
+(EMB).}
+{\tbl{return\_forecast\_run.result.blocks}.}
+{\code{core/returns.py: hedged\_yield}; \code{pipeline/return\_forecast.py:
+build\_blocks}.}
+
+\subsection{Cash, commodities and gold}
+
+The cash block is the expected average short rate over the decade: the 10-year yield
+less the Adrian-Crump-Moench term premium, the risk-neutral part of the yield,
+
+\eqn{c = \frac{\text{DGS10} - \text{ACM\_TP10}}{100},}
+
+with the current federal funds rate as the fallback when the term premium is missing.
+Commodities earn the collateral yield and nothing more ($g = c$: no roll yield or risk
+premium is assumed); gold earns expected inflation ($g = \pi$, no real return).
+
+\lineage{FRED \code{DGS10}; Federal Reserve Bank of New York ACM model.}
+{\tbl{fact\_input\_level} (\code{FRED:DGS10}, \code{NYFED:ACM\_TP10}).}
+{\tbl{return\_forecast\_run.result}: \code{cash.total}, \code{meta.cash}.}
+{\code{pipeline/return\_forecast.py: build\_blocks}; series registered in
+\code{seed.RETURN\_INPUT\_LEVELS}.}
+
+\subsection{The forecast}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{ret-blocks}
+\caption{Expected compound annual returns by block, with the expected value and the
+5--95\% band of the Monte Carlo (Section~\ref{sec:band}). Run \code{aff4c0438dee} of
+27 October 2026. Source: \tbl{return\_forecast\_run.result.blocks}.}
+\label{fig:blocks}
+\end{figure}
+
+\begin{table}[htbp]
+\centering
+\caption{The forecast of 27 October 2026 (compound annual, USD) and the strategic
+volatility. ``Factor'' is the risk model's volatility, kept as a check column.}
+\label{tab:forecast}
+\small
+\begin{tabular}{@{}lrrrrrrrrr@{}}
+\toprule
+\textbf{Class} & \textbf{Inc.} & \textbf{Gr.} & \textbf{Infl.} & \textbf{Val.} & \textbf{Other} & \textbf{Exp.} & \textbf{5\%} & \textbf{95\%} & \textbf{Vol / factor} \\
+\midrule
+US eq.          & 1.27 & 1.89 & 2.35 & $-6.11$ &         & $-0.59$ & $-7.4$ &  9.4 & 15.2 / 20.2 \\
+Europe eq.      & 3.29 & 1.89 & 2.35 & $-0.87$ &         &  6.67 & $-3.1$ & 17.7 & 18.7 / 21.1 \\
+Japan eq.       & 2.31 & 1.89 & 2.35 &  0.81 &           &  7.36 & $-2.6$ & 15.8 & 16.2 / 22.4 \\
+EM eq.          & 2.59 & 1.89 & 2.35 &  2.19 &           &  9.03 & $-2.7$ & 21.1 & 20.9 / 21.2 \\
+US REITs        & 4.14 & 0    & 2.35 & $-0.25$ &         &  6.24 & $-5.1$ & 19.3 & 22.0 / 22.6 \\
+UST 7--10y      & 5.16 &      &      &  0    &  0.22     &  5.38 &  1.7 &  9.2 &  6.6 / 6.7 \\
+UST 20y+        & 5.58 &      &      &  0    & $-0.05$   &  5.53 & $-2.6$ & 14.4 & 13.4 / 14.1 \\
+US agg.         & 5.39 &      &      &  0    &  0.18     &  5.57 &  3.1 &  8.2 &  4.4 / 5.8 \\
+Intl bonds (h)  & 5.03 &      &      &  0    &  0.62     &  5.65 &  3.2 &  8.2 &  4.0 / 4.4 \\
+EM sov.         & 5.23 &      &      &  0    & $-1.00$   &  4.23 & $-2.0$ & 10.9 & 11.6 / 24.7 \\
+Commodities     & 4.13 &      &      &       &           &  4.13 & $-5.7$ & 15.1 & 19.1 / 19.8 \\
+Gold            &      &      & 2.35 &       &           &  2.35 & $-6.3$ & 11.9 & 17.2 / 19.8 \\
+Cash            & 4.13 &      &      &       &           &  4.13 &      &      &  \\
+\bottomrule
+\end{tabular}
+
+\smallskip
+{\footnotesize All figures in percent. Source: \tbl{return\_forecast\_run} \code{aff4c0438dee},
+\code{result.blocks[k].(income, real\_growth, inflation, valuation, other, total,
+band.p5, band.p95, vol, vol\_factor)}.\par}
+\end{table}
+
+The US figure is a full reversion of CAPE 40.7 toward its geometric mean since 1881
+(16.3): read it as what a reversion to the long-run mean would cost, not as a point
+forecast. With the 1950 norm the valuation block rises by about 1.1 points, with the
+1990 norm by about 3.2, and Section~\ref{sec:track} shows the expanding-mean norm was
+too pessimistic after 1983.
+
+% =====================================================================
+\section{The strategic covariance}
+\label{sec:cov}
+
+The covariance that turns compound into arithmetic returns and builds the frontiers
+must describe how the classes move together over a decade. It is the equal-weighted,
+pairwise sample of month-end log total returns $R_{k,m} = \Delta\ln A_{k,m}$ since
+2000, annualised and repaired to positive semi-definite:
+
+\eqn{\Sigma_{kl} = 12\cdot\frac{1}{\lvert\mathcal{M}_{kl}\rvert-1}\sum_{m\in\mathcal{M}_{kl}}
+(R_{k,m}-\bar R_k)(R_{l,m}-\bar R_l),\qquad \lvert\mathcal{M}_{kl}\rvert \ge 36,}
+
+where $\mathcal{M}_{kl}$ is the set of months both funds have, so a fund that starts
+late (BNDX, 2013) still uses every month it has. Equal weights on purpose: 2008, 2020
+and 2022 are in the sample, and a decade-long allocation has to survive the next one.
+Quarterly volatilities, $2\operatorname{sd}(\sum_{\text{quarter}}R_{k,m})$, are kept as a
+check that monthly sampling is not the story.
+
+The factor model's matrix $B\Sigma_F B^{\prime} + D$ on daily factor returns since 2003,
+with a 63-day lead-lag term and the beta-noise correction, was the plan and was
+measured: it overstated decade-horizon volatility (SPY 20.2\% against 15.2\%, EMB
+24.7\% against 11.6\%), because daily returns carry crisis noise that partly reverses
+within the month. It stays on the page as \code{vol\_factor}.
+
+\lineage{Fund total returns (Yahoo, warehouse).}
+{\tbl{fact\_input\_return.adj\_close} of the twelve funds, month-end; for the check
+column \tbl{fact\_factor\_return}, \tbl{fact\_loading} via \code{ensure\_fit}.}
+{\tbl{return\_forecast\_run.result}: \code{covariance\{keys, matrix, start, months,
+repaired\}}, \code{blocks[k].vol}, \code{vol\_quarterly}, \code{vol\_factor}.}
+{\code{pipeline/return\_forecast.py: monthly\_returns, strategic\_covariance,
+factor\_covariance}; \code{core/covariance.py: nearest\_psd}.}
+
+% =====================================================================
+\section{From compound to arithmetic, and the return vectors}
+\label{sec:vectors}
+
+\subsection{Arithmetic returns}
+
+Mean-variance needs the expected one-year simple return; the wealth an investor ends
+with compounds at the geometric one. Under lognormality
+$\mathbb{E}[1+R] = e^{m+\sigma^2/2}$ and $1+g = e^{m}$, so
+
+\eqn{\mu_k = (1+g_k)\,e^{\Sigma_{kk}/2} - 1 \;\approx\; g_k + \tfrac12\Sigma_{kk},
+\qquad \mu^{e}_k = \mu_k - c .}
+
+\subsection{The vectors}
+
+Every vector is an arithmetic excess return over $c$ for the twelve risky classes.
+
+\paragraph{Building blocks} $\mu^{e,\text{BB}} = (1+g)\odot e^{\operatorname{diag}\Sigma/2} - 1 - c$.
+
+\paragraph{Historical mean (rear-view mirror)} Each fund's own monthly log excess
+return over cash, $X_{k,m} = R_{k,m} - \ln(1+\overline{\text{DFF}}_m/100)/12$,
+annualised to an arithmetic mean: $\mu^{e,\text{hist}}_k = 12\bar X_k + 6\,s^2_{X_k}$.
+
+\paragraph{Published CMAs} Any source typed into \tbl{ref\_cma\_external} that covers all
+twelve classes, converted the same way.
+
+\paragraph{Implied (reverse-optimised)} For a portfolio $w$ the vector under which it is
+the unconstrained mean-variance optimum, with risk aversion calibrated so that the
+market portfolio's implied excess return equals its building-block one:
+
+\eqn{\mu^{e,\text{impl}}(w) = \lambda\,\Sigma w,\qquad
+\lambda = \frac{w_{\text{mkt}}^{\prime}\mu^{e,\text{BB}}}{w_{\text{mkt}}^{\prime}\Sigma w_{\text{mkt}}}
+\quad(\lambda = 2.5 \text{ if the numerator is not positive}).}
+
+Three portfolios are reverse-optimised: the market (50\% equities split by VT's
+measured regional mix; 22\% AGG, 20\% BNDX, 5\% EMB, 3\% REITs; commodities and gold
+in zero net supply), 1/N, and the long-only minimum-variance portfolio. For the latter
+$\Sigma w_{\text{mv}}\propto\mathbf{1}$ unconstrained, so its implied vector gives every
+asset the same return; long-only, the held assets share one value and the excluded
+ones get a higher one. On 27 October 2026 $\lambda = 0.75$.
+
+\lineage{Derived; external CMAs typed in.}
+{The building blocks; $\Sigma$; \tbl{fact\_input\_level} (\code{FRED:DFF}, monthly
+mean); \tbl{ref\_cma\_external}\code{(source, as\_of, asset\_class,
+expected\_return)}.}
+{\tbl{return\_forecast\_run.result}: \code{vectors[name]\{label, group, values,
+weight\}}, \code{lambda\{value, basis\}}, \code{vector\_order}.}
+{\code{core/returns.py: arithmetic\_from\_geometric, implied\_excess\_returns,
+calibrate\_risk\_aversion, min\_variance}; \code{pipeline/return\_forecast.py: run,
+market\_weights}.}
+
+\subsection{The blend}
+
+``Conviction'' vectors (the building blocks and any external CMA) are weighted
+against ``concern'' vectors (the three implied ones) in two stages. With group weights
+$\omega_G$ and member weights $\omega_{G,j}$, members that are missing or weighted zero
+drop out rather than diluting the rest:
+
+\eqn{\mu^{e,\text{blend}} = \sum_{G}\frac{\omega_G}{\sum_{G'}\omega_{G'}}\sum_{j\in G}
+\frac{\omega_{G,j}}{\sum_{j'\in G}\omega_{G,j'}}\,\mu^{e,(j)} .}
+
+The defaults are 50/50 between the groups and equal weights within them, so the
+building blocks carry 0.5 and each implied vector $1/6$. The weights are the user's:
+a ten-year horizon leaves no held-out span on which an agent could judge them.
+
+\lineage{Derived.}
+{The vectors above; \code{Assumptions.conviction, concern, between}.}
+{\tbl{return\_forecast\_run.result.vectors['blend']}; effective weights in
+\code{vectors[*].weight}; the weights themselves in
+\tbl{return\_forecast\_run.assumptions}.}
+{\code{core/returns.py: blend\_vectors}.}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{ret-vectors}
+\caption{The return vectors of run \code{aff4c0438dee}, arithmetic excess returns
+over cash by class. Source: \tbl{return\_forecast\_run.result.vectors}.}
+\label{fig:vectors}
+\end{figure}
+
+\subsection{Composite funds by style analysis}
+\label{sec:style}
+
+VT and ACWI are mapped onto the four regional equity classes by the returns-based
+style analysis of \citet{sharpe1992}: the long-only, fully invested mix of the
+regional funds that tracks the composite most closely over the last 36 months,
+
+\eqn{\hat w = \arg\min_{w\ge0,\ \mathbf 1^{\prime}w = 1}\ \sum_{m}\bigl(R_{\text{VT},m} - w^{\prime}R_{\text{reg},m}\bigr)^2 .}
+
+On 27 October 2026 VT is 63.9\% US, 17.1\% Europe, 8.8\% Japan and 10.2\% EM. This is
+how every fund preset of the Risk Lens becomes a vector of class weights.
+
+\lineage{Derived from fund returns.}
+{\tbl{fact\_input\_return.adj\_close} (VT, ACWI, SPY, VGK, EWJ, EEM).}
+{\tbl{return\_forecast\_run.result.composites}.}
+{\code{core/returns.py: style\_weights}; \code{pipeline/return\_forecast.py:
+composite\_weights, to\_classes}.}
+
+% =====================================================================
+\section{Frontiers and the perspectives matrix}
+\label{sec:frontier}
+
+For each vector the long-only, fully invested frontier minimises variance for target
+returns between the minimum-variance portfolio's and the best single asset's
+(40 points, each solve warm-started from the previous):
+
+\eqn{\min_{w}\ w^{\prime}\Sigma w\quad\text{s.t.}\quad w^{\prime}\mu^{e} = \bar\mu,\ \
+\mathbf 1^{\prime}w = 1,\ \ w\ge 0,}
+
+and the maximum-Sharpe portfolio maximises $w^{\prime}\mu^{e}/\sqrt{w^{\prime}\Sigma w}$
+(the minimum-variance portfolio when no asset has a positive excess return). Every
+portfolio $p$ --- the Risk Lens fund presets, the three reference portfolios and each
+vector's optimum --- is scored under every vector $v$:
+
+\eqn{\text{gap}(p,v) = \mathcal{F}_v\bigl(\sigma_p\bigr) - w_p^{\prime}\mu^{e,(v)},
+\qquad \sigma_p = \sqrt{w_p^{\prime}\Sigma w_p},}
+
+where $\mathcal{F}_v$ is the vector's frontier interpolated at the portfolio's risk.
+The gap is zero for the vector's own optimum and is the price of having been wrong
+for everything else \citep{broadie1993}: read across a row, what holding a portfolio
+costs under each view; down a column, which portfolios a view forgives.
+
+\lineage{Derived.}
+{Vectors, $\Sigma$, the presets in \code{portfolio\_risk.presets}.}
+{\tbl{return\_forecast\_run.result}: \code{frontiers[v]\{risk, ret\}},
+\code{portfolios[*]\{id, name, kind, weights, band\}}, \code{matrix[*]\{portfolio,
+vector, excess, risk, sharpe, gap\}}, \code{portfolio\_order}.}
+{\code{core/returns.py: frontier, max\_sharpe, portfolio\_stats,
+perspectives\_matrix}.}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{ret-frontier}
+\caption{Long-only frontiers under five vectors, with the fund presets and reference
+portfolios placed under the blended vector. Source:
+\tbl{return\_forecast\_run.result} (\code{frontiers}, \code{matrix}).}
+\label{fig:frontier}
+\end{figure}
+
+% =====================================================================
+\section{The band}
+\label{sec:band}
+
+A building-block forecast is an expected value with a wide band around it. The band
+draws $P = 20{,}000$ paths (seed fixed) over the assumptions --- one draw per path
+shared by every class, because an investor wrong about the reversion speed is wrong
+about it everywhere at once --- and over a decade of return noise:
+
+\begin{itemize}
+\item the valuation norm's sample (US 1881/1950/1990; Europe and Japan 1982/1995/2005;
+  EM and REITs since start or the last 10 years), uniformly;
+\item $T_\tau\sim\mathcal U(10,20)$ years;
+\item $\gamma\sim\mathcal N\bigl(\hat\gamma,\operatorname{se}(\hat\gamma)^2\bigr)$;
+\item an end-of-horizon yield shift $\Delta y\sim\mathcal N(0, s^2_{\Delta y})$, with
+  $s_{\Delta y}$ the standard deviation of non-overlapping ten-year changes in GS10
+  since 1871 (3.0 points); a bond path earns
+  $y_0 + \tfrac12\Delta y - D\Delta y/H + \rho - \ell$.
+\end{itemize}
+
+Each path's expected log return $m_p = \ln(1+g_p)$ receives the noise of a decade: the
+mean of $H$ independent normal annual log returns with covariance $\Sigma$ is normal
+with covariance $\Sigma/H$, so one draw suffices. A portfolio rebalanced annually earns
+the weighted log returns plus the diversification return:
+
+\eqn{\bar r_{k,p} = m_{k,p} + \epsilon_{k,p},\ \ \epsilon_p\sim\mathcal N(0,\Sigma/H);\qquad
+\bar r_{w,p} = w^{\prime}m_p + \tfrac12\bigl(w^{\prime}\operatorname{diag}\Sigma - w^{\prime}\Sigma w\bigr) + w^{\prime}\epsilon_p,}
+
+reported as compound annual returns $e^{\bar r}-1$: their mean and the 5th, 25th,
+50th, 75th and 95th percentiles.
+
+\lineage{Derived.}
+{The block draws; $\Sigma$; \tbl{fact\_shiller\_us.gs10} for $s_{\Delta y}$.}
+{\tbl{return\_forecast\_run.result}: \code{blocks[k].band\{mean, p5, p25, p50, p75,
+p95\}}, \code{portfolios[*].band}, \code{meta.yield\_change\_sd}.}
+{\code{core/returns.py: simulate\_annualised}; \code{pipeline/return\_forecast.py:
+build\_blocks, yield\_change\_spread}.}
+
+% =====================================================================
+\section{Track record}
+\label{sec:track}
+
+The funds start between 2000 and 2013, fewer than two independent decades, so the
+risk page's discipline --- a held-out span, a naive benchmark, a Diebold-Mariano test
+--- is applied to public long histories instead. Everything is in real terms, which
+removes the inflation forecast from the comparison.
+
+\subsection{US equities, monthly from 1901}
+
+At every month $t$ the forecast is rebuilt from what was known then. With earnings
+lagged three months for reporting, $E_t$ real earnings, $D_t$ dividends and $P_t$ the
+price:
+
+\eqn{\mathrm{CAPE}_t = \frac{P^{\text{real}}_t}{\tfrac{1}{120}\sum_{j=0}^{119}E_{t-3-j}},\qquad
+\gamma_t = \frac{\ln\overline{E}_{t} - \ln\overline{E}_{t_0}}{t - t_0},\qquad
+\mathrm{CAPE}^{\star}_t = \exp\bigl(\overline{\ln\mathrm{CAPE}}_{\le t}\bigr),}
+\eqn{\hat g_t = \frac{D_{t-3}}{P_t} + \gamma_t + \frac{2}{3}\cdot\frac{\ln\mathrm{CAPE}^{\star}_t - \ln\mathrm{CAPE}_t}{10},}
+
+against the realised real return of the following decade,
+$(\mathrm{TR}_{t+120}/\mathrm{TR}_t)^{1/10} - 1$. The benchmark is the expanding
+historical mean \citep{goyal2008,campbell2008}; the rear-view mirror is the last
+decade's return. The out-of-sample $R^2$ and the Diebold-Mariano test on squared
+errors with 119 Bartlett lags (overlapping windows) are
+
+\eqn{R^2_{\text{OOS}} = 1 - \frac{\sum_t(\mathrm{r}_t - \hat g_t)^2}{\sum_t(\mathrm{r}_t - \bar g_t)^2},
+\qquad \mathrm{DM} = \frac{\bar d}{\sqrt{\hat\lambda/n}},\ \ d_t = (\hat g_t - \mathrm{r}_t)^2 - (\bar g_t - \mathrm{r}_t)^2 .}
+
+\begin{table}[htbp]
+\centering
+\caption{US building blocks against the expanding mean, real ten-year returns
+(measured 22 October 2026).}
+\label{tab:us}
+\footnotesize\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+Sample & $n$ & Corr. & Mean err. & RMSE & RMSE mean & $R^2_{\text{OOS}}$ & DM $t$ & $p$ \\
+\midrule
+Monthly from 1901 & 1{,}387 & 0.39 & $-1.5\%$ & 5.8\% & 6.0\% & $+0.06$ & $-0.27$ & 0.79 \\
+Monthly from 1950 & 802 & 0.52 & $-3.8\%$ & 6.0\% & 5.7\% & $-0.13$ & 0.32 & 0.75 \\
+Monthly from 1983 & 406 & 0.77 & $-6.7\%$ & 7.4\% & 5.1\% & $-1.11$ & 1.80 & 0.07 \\
+Non-overlapping decades & 11 & 0.41 & $-1.2\%$ & 6.5\% & 7.1\% & $+0.16$ & $-0.51$ & 0.61 \\
+Rear-view mirror & 1{,}390 & $-0.37$ & $-0.2\%$ & 9.0\% & 6.0\% & $-1.30$ & 4.04 & $<0.001$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The building blocks beat the mean slightly and not significantly --- \citet{goyal2008}
+in long-horizon form, with about a dozen independent decades that cannot settle it ---
+and the rear-view mirror is significantly worse than the mean. Since 1983 the forecast
+tracks the realised path (correlation 0.77) but sits 6.7 points too low: valuations
+stayed above their expanding norm for forty years.
+
+\subsection{Bonds}
+
+The starting yield is the forecast. Shiller's GS10 against the following decade's
+nominal bond return, 1871--2016, correlates 0.95 with a mean error of $-0.11\%$;
+IEF and TLT (1.4 decades, descriptive) correlate 0.89 and 0.88.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{ret-track}
+\caption{Left: the US building-block forecast rebuilt each January from what was known
+then, against the realised real return of the next decade, the expanding mean and the
+rear-view mirror. Right: GS10 against the next decade's bond return. Source:
+\tbl{fact\_shiller\_us}, \code{return\_track\_record.us\_backtest, bond\_backtest}.}
+\label{fig:track}
+\end{figure}
+
+\subsection{Sixteen countries}
+
+On the JST panel the dividend-yield form of the method ---
+$\hat g = d + \bar\gamma^{\text{div}}_{\le t} + \tfrac{2}{3}\bigl(\ln d - \overline{\ln d}_{\le t}\bigr)/10$,
+real dividend growth from $D_t/D_{t-1} = (1+\text{capgain}_t)\,d_t/d_{t-1}$ ---
+is scored on non-overlapping decades 1890--2010 against each country's expanding mean.
+Pooled losses are averaged across countries within each decade before the $t$-test,
+because one decade's surprise hits every country at once.
+
+\begin{center}\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & $n$ & $R^2_{\text{OOS}}$ & $t$ & Mean error \\
+\midrule
+Pooled ex US, with yield reversion & 165 & $-0.19$ & 0.96 & $-2.2\%$ \\
+Pooled ex US, without valuation & 165 & $+0.07$ & $-0.92$ & $-1.2\%$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+On this evidence the dividend-yield reversion used for EM and REITs does worse than no
+valuation view, though neither difference is significant; the CAPE form has support
+where the yield form does not --- Barclays' country CAPE yields correlate positively
+with JST's following real returns in every market (France 0.92, USA 0.74, Japan 0.64,
+Spain 0.42; 1.2 to 3 independent decades each, no significance claimed).
+
+\lineage{Shiller; JST R6; Barclays.}
+{\tbl{fact\_shiller\_us}\code{(real\_earnings, dividend, price, real\_price,
+real\_tr\_price, gs10, bond\_tr\_gross)}; \tbl{fact\_macrohistory}\code{(variable IN
+('eq\_tr','eq\_dp','eq\_capgain','cpi'))}; \tbl{fact\_cape\_country}
+(\code{source='barclays'}, December); \tbl{fact\_input\_return} (IEF, TLT).}
+{Not persisted; recomputed when a source file is reloaded (keyed on
+\code{max(loaded\_at)}) and served by \code{GET /api/returns/track-record}.}
+{\code{pipeline/return\_track\_record.py: us\_backtest, bond\_backtest,
+etf\_bond\_backtest, panel\_backtest, cape\_intl, score}; \code{core/returns.py:
+oos\_r2}; \code{core/risk.py: diebold\_mariano}.}
+
+% =====================================================================
+\section{Runs, persistence and the interface}
+
+A run stores every assumption it used next to every result, because a building-block
+forecast is only as good as the record of what was assumed.
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Object & Content \\
+\midrule
+\tbl{return\_forecast\_run.assumptions} & every field of \code{Assumptions}: horizon, reversion years and range, norm samples, \code{intl\_cape\_how}, \code{dy\_valuation\_weight}, net buybacks, growth and inflation overrides, \code{yield\_change}, AGG credit share and losses, BNDX mix, market weights, vector weights, lead-lag lags, paths, seed \\
+\tbl{return\_forecast\_run.result} & \code{as\_of, horizon, classes, cash, blocks, meta, covariance, composites, lambda, vectors, vector\_order, portfolios, portfolio\_order, frontiers, matrix, licences} \\
+\tbl{ref\_cma\_external} & hand-entered published assumptions, one row per source, date and class \\
+\tbl{ref\_data\_licence} & the licence, attribution and restriction of each external source, printed beside the numbers \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{center}\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+Route & Purpose \\
+\midrule
+\code{GET /api/returns/defaults} & the default assumptions \\
+\code{POST /api/returns/run}, \code{GET /api/returns/run/\{job\}} & start a run, poll it \\
+\code{GET /api/returns/latest}, \code{/runs}, \code{/runs/\{id\}} & stored runs \\
+\code{GET /api/returns/track-record} & the backtests of Section~\ref{sec:track} \\
+\code{GET|POST /api/returns/cma-external} & published CMAs \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{lstlisting}
+python -m backend.pipeline.ingest_external all       # reload the three files
+python -m backend.pipeline.return_forecast           # run and store a forecast
+python -m backend.pipeline.return_track_record       # print the track record
+\end{lstlisting}
+
+% =====================================================================
+\section{Limits and open questions}
+
+\begin{description}[leftmargin=1.4em,style=nextline,itemsep=0.35ex]
+\item[The US CAPE norm.] The expanding-mean norm was too pessimistic for forty years. A
+  norm tied to the cycle-neutral rate would answer the criticism; it is not built.
+\item[Dividend-yield valuation for EM and REITs.] The JST panel favours dropping it; the
+  default stays at full weight until the user decides.
+\item[Payout consistency.] A low US dividend yield after decades of buybacks combined
+  with growth measured in an era of high payouts understates per-share growth.
+\item[Dollars only.] No euro view; no FX block for unhedged foreign assets.
+\item[EM CAPE.] Barclays' EM countries start 2001--2011, too short for a norm.
+\item[BNDX coverage.] Only the euro-area AAA and JGB curves are in the database.
+\item[Shared database.] Seeding level series from a branch without
+  \code{RETURN\_INPUT\_LEVELS} deactivates the ACM series.
+\end{description}
+
+% =====================================================================
+\appendix
+\section{Default assumptions}
+\label{app:assumptions}
+
+\begin{center}\footnotesize
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{52mm}>{\raggedright\arraybackslash}p{48mm}X@{}}
+\toprule
+Field & Default & Meaning \\
+\midrule
+\code{horizon} & 10 & years \\
+\code{reversion\_years}, \code{reversion\_range} & 15; (10, 20) & central reversion period; the band's range \\
+\code{us\_cape\_samples} & 1881, 1950, 1990 & US norm samples (first is central) \\
+\code{intl\_cape\_samples}, \code{intl\_cape\_how} & 1982, 1995, 2005; median of logs & Europe and Japan norms \\
+\code{dy\_sample\_years}, \code{dy\_valuation\_weight} & since start, last 10; 1.0 & EM and REIT yield norm and its weight \\
+\code{net\_buyback} & 0 & net of issuance \\
+\code{real\_growth}, \code{reit\_real\_growth} & Shiller; 0 & real EPS growth \\
+\code{inflation} & T10YIE & expected inflation \\
+\code{yield\_change} & 0 & end-of-horizon yield change \\
+\code{agg\_credit\_share}, \code{ig\_default\_loss} & 0.30; 0.10\% & AGG credit component \\
+\code{em\_default\_loss} & 1.00\% & EMB default loss \\
+\code{bndx\_mix} & EA 0.7, JP 0.3 & BNDX curve weights \\
+\code{market\_equity}, \code{market\_other} & 0.50; AGG 0.22, BNDX 0.20, EMB 0.05, REIT 0.03 & market portfolio \\
+\code{conviction}, \code{concern}, \code{between} & BB 1; market, 1/N, MV 1 each; 0.5/0.5 & blend weights \\
+\code{lead\_lag\_lags} & 5 & lags in the factor-model check column \\
+\code{n\_paths}, \code{seed} & 20{,}000; 20261022 & Monte Carlo \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Lineage index}
+
+\begingroup\small
+\setlength{\LTleft}{0pt}\setlength{\LTright}{0pt}
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.30\textwidth}>{\raggedright\arraybackslash}p{0.38\textwidth}>{\raggedright\arraybackslash}p{0.26\textwidth}@{}}
+\toprule
+\textbf{Quantity} & \textbf{Stored in} & \textbf{Read from} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Quantity} & \textbf{Stored in} & \textbf{Read from} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+Distribution yield $d_k$ & \tbl{return\_forecast\_run.result.blocks[k].income} & \tbl{fact\_input\_return} \\
+Real growth $\gamma$ & \code{result.meta.real\_growth} & \tbl{fact\_shiller\_us} \\
+Inflation $\pi$ & \code{result.meta.inflation} & \tbl{fact\_input\_level} \\
+Valuation drift $v_k$, norms & \code{result.blocks[k].valuation, check} & \tbl{fact\_shiller\_us}, \tbl{fact\_cape\_country} \\
+Bond yield, roll-down, losses & \code{result.blocks[k].income, other} & \tbl{fact\_input\_level}, \tbl{ref\_level\_series} \\
+Cash $c$ & \code{result.cash.total} & \tbl{fact\_input\_level} \\
+Expected compound return $g_k$ & \code{result.blocks[k].total} & derived \\
+Arithmetic return $\mu_k$ & \code{result.blocks[k].arithmetic} & derived \\
+Strategic $\Sigma$, volatility & \code{result.covariance.matrix}, \code{blocks[k].vol} & \tbl{fact\_input\_return} \\
+Factor-model check volatility & \code{result.blocks[k].vol\_factor} & \tbl{fact\_factor\_return}, \tbl{fact\_loading} \\
+Band percentiles & \code{result.blocks[k].band}, \code{portfolios[*].band} & derived \\
+Composite mapping & \code{result.composites} & \tbl{fact\_input\_return} \\
+Risk aversion $\lambda$ & \code{result.lambda} & derived \\
+Return vectors, blend & \code{result.vectors} & \tbl{ref\_cma\_external}, derived \\
+Frontiers & \code{result.frontiers} & derived \\
+Perspectives matrix & \code{result.matrix} & derived \\
+Licences & \tbl{ref\_data\_licence} & seed \\
+Track record & API only (cached) & \tbl{fact\_shiller\_us}, \tbl{fact\_macrohistory}, \tbl{fact\_cape\_country} \\
+\end{longtable}
+\endgroup
+
+% =====================================================================
+\begin{thebibliography}{99}
+\small
+\bibitem[Brightman(2012)]{brightman2012}
+Brightman, C. (2012). Expected return. \emph{Investments \& Wealth Monitor},
+Research Affiliates, 4--8.
+
+\bibitem[Broadie(1993)]{broadie1993}
+Broadie, M. (1993). Computing efficient frontiers using estimated parameters.
+\emph{Annals of Operations Research} 45, 21--58.
+
+\bibitem[Campbell and Thompson(2008)]{campbell2008}
+Campbell, J., Thompson, S. (2008). Predicting excess stock returns out of sample: can
+anything beat the historical average? \emph{Review of Financial Studies} 21(4),
+1509--1531.
+
+\bibitem[Goyal and Welch(2008)]{goyal2008}
+Goyal, A., Welch, I. (2008). A comprehensive look at the empirical performance of
+equity premium prediction. \emph{Review of Financial Studies} 21(4), 1455--1508.
+
+\bibitem[Jord\`a et al.(2019)]{jorda2019}
+Jord\`a, \`O., Knoll, K., Kuvshinov, D., Schularick, M., Taylor, A. (2019). The rate
+of return on everything, 1870--2015. \emph{Quarterly Journal of Economics} 134(3),
+1225--1298.
+
+\bibitem[Sharpe(1992)]{sharpe1992}
+Sharpe, W. (1992). Asset allocation: management style and performance measurement.
+\emph{Journal of Portfolio Management} 18(2), 7--19.
+
+\bibitem[Shiller(2015)]{shiller2015}
+Shiller, R. (2015). \emph{Irrational Exuberance}, 3rd ed. Princeton University Press.
+\end{thebibliography}
+
+\end{document}
