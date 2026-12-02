@@ -1,0 +1,780 @@
+% =====================================================================
+%  The Relative Value & Timing Screener: signals, scores and tilts,
+%  with the data lineage of every quantity.
+%
+%  Build:  pdflatex -interaction=nonstopmode relative-value-screener.tex  (twice)
+%  Figures: python -m scripts.build_methodology_figures rv
+% =====================================================================
+\documentclass[11pt,a4paper]{article}
+\newcommand{\doctitle}{The Relative Value Screener}
+\input{methodology-preamble}
+\hypersetup{pdftitle={The Relative Value and Timing Screener},
+            pdfsubject={Relative value, carry, trend and macro signals across asset classes}}
+
+\begin{document}
+
+\titlepagex{The Relative Value Screener}
+{Value, Carry, Trend and Macro Signals for Nine Cross-Asset Views,\\[0.4ex]
+ their Composite Score, Stance and Sizing}
+{December 2026}
+{%
+The ten-year building blocks say how much each asset class should earn over a decade.
+The relative value screener answers the two questions that come after them: is a class
+cheap against an alternative and against its own history, and do the next months
+argue for acting on it now? Nine views --- each a pair, long one leg and short another
+or cash --- are scored on four signals: a valuation spread, the carry of the pair, its
+volatility-scaled 12--1 month trend, and growth and inflation momentum signed by the
+pair's regime exposure. Every signal is a $z$-score against the pair's own record,
+computed causally on an expanding window and clipped at $\pm3$, so a $z$ of $-1.5$
+means the same for credit as for equities. The composite is a weighted mean over the
+signals a view has; a stance, a tilt inside a tracking-error budget and a no-trade
+band follow from it by stated heuristics, and each view is anchored to the ten-year
+forecast's expected excess return per unit of risk. The scores are a structured
+reading of the data, not a tested strategy: their out-of-sample record is not yet
+measured. Every definition is followed by its data lineage.}
+
+\newpage
+\pagenumbering{roman}
+\setcounter{tocdepth}{2}
+{\hypersetup{linkcolor=ink}\small\tableofcontents}
+\newpage
+\pagenumbering{arabic}
+
+% =====================================================================
+\section{Introduction}
+
+\subsection{Two questions}
+
+\emph{Relative value}: is a class cheap against an alternative and against its own
+history? Valuation sets the level of the long-run return, not its date; over one year
+it explains next to nothing. \emph{Timing}: do the next one to twelve months argue for
+acting now? That is where carry, trend and the macro regime carry information. The
+screener combines the two in one score per view and keeps every ingredient visible,
+so a reader can disagree with any of them.
+
+\subsection{The computation}
+
+Figure~\ref{fig:flow} shows one run. The inputs are read once; each signal is rebuilt
+month by month from the database's own history, so the score's last three years sit
+on the page beside today's and every $z$ at a month uses only what was known then.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+\tikzset{src/.append style={minimum width=38mm}, job/.append style={minimum width=40mm},
+         store/.append style={minimum width=46mm}}
+% inputs, each on the row of the signal it feeds
+\node[src] (px) at (0,0)     {fund returns, distributions\\[-1pt]\tbl{fact\_input\_return}};
+\node[src] (ca) at (0,-2.6)  {CAPE, breakeven, term premium\\[-1pt]\tbl{fact\_cape\_country} · \tbl{fact\_shiller\_us}\\[-1pt]\tbl{fact\_input\_level}};
+\node[src] (cv) at (0,-3.9)  {Treasury curve, cash and policy rates\\[-1pt]\tbl{fact\_input\_level} $\bowtie$ \tbl{ref\_level\_series}};
+\node[src] (lv) at (0,-5.2)  {NFCI first releases, breakeven\\[-1pt]\tbl{fact\_input\_level}};
+\node[src] (fr) at (0,-6.5)  {ten-year forecast\\[-1pt]\tbl{return\_forecast\_run}};
+% signals
+\node[job] (pr) at (5.6,0.0)  {pair construction\\[-1pt]excess returns, vol-neutral weight $w_t$};
+\node[job] (tr) at (5.6,-1.3) {trend $z^{T}$\\[-1pt]12--1 month return / vol};
+\node[job] (va) at (5.6,-2.6) {value $z^{V}$\\[-1pt]valuation spread, expanding $z$};
+\node[job] (ca2) at (5.6,-3.9){carry $z^{C}$\\[-1pt]yield + roll-down $-$ cash};
+\node[job] (ma) at (5.6,-5.2) {macro $z^{M}$\\[-1pt]growth, inflation momentum};
+% combination
+\node[job] (sc) at (11.8,-1.3) {composite $S$\\[-1pt]weighted mean of available $z$};
+\node[job] (st) at (11.8,-2.6) {stance, tilt, no-trade band\\[-1pt]TE budget};
+\node[job] (an) at (11.8,-3.9) {ten-year anchor\\[-1pt]expected excess per unit risk};
+\node[store] (run) at (11.8,-5.2) {\tbl{relative\_value\_run}\code{(assumptions, result)}};
+\node[res] (llm) at (11.8,-6.5) {DeepSeek summary, every number checked\\[-1pt]\tbl{relative\_value\_summary}};
+% edges
+\draw[flow] (px) -- (pr); \draw[flow] (pr) -- (tr);
+\draw[flow] (ca) -- (va); \draw[flow] (cv) -- (ca2); \draw[flow] (lv) -- (ma);
+\foreach \p in {tr, va, ca2, ma} {\draw[flow] (\p.east) -- (sc.west);}
+\draw[flow] (sc) -- (st); \draw[flow] (st) -- (an);
+\draw[flow] (fr.east) -- ++(6.6,0) |- ($(an.west)+(0,-0.15)$);
+\draw[dflow] (an) -- (run); \draw[dflow] (run) -- (llm);
+\end{tikzpicture}}
+\caption{One run of the screener. Inputs (white) feed four signals per view (blue);
+the composite, the position rules and the ten-year anchor are stored with the run's
+assumptions in \tbl{relative\_value\_run}; an optional language-model summary is stored
+only after every number in it has been found in the run.}
+\label{fig:flow}
+\end{figure}
+
+\subsection{Notation}
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Symbol & Meaning \\
+\midrule
+$v$ & a view: long leg $L$, short leg $S$ (a fund or cash) \\
+$m$ & month-end; all signals are monthly, labelled by the month-end \\
+$x^{L}_t,\ x^{S}_t$ & daily log excess returns of the legs \\
+$w_t$ & volatility-neutral weight of the short leg \\
+$p_t$ & daily log return of the pair \\
+$z^{V}, z^{C}, z^{T}, z^{M}$ & value, carry, trend, macro signals, clipped to $[-3,3]$ \\
+$S_v$ & composite score of view $v$ \\
+$a_v$ & active weight (tilt) on the long leg \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Every signal is oriented so that a positive value favours the long leg.
+
+% =====================================================================
+\section{Data}
+
+\begin{table}[htbp]
+\centering
+\caption{Inputs of the screener.}
+\label{tab:inputs}
+\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{36mm}>{\raggedright\arraybackslash}p{44mm}X@{}}
+\toprule
+\textbf{Input} & \textbf{Series} & \textbf{Table} \\
+\midrule
+Fund returns and closes & SPY, VGK, EWJ, EEM, VNQ, IEF, TLT, AGG, BNDX, EMB, DBC, GLD, HYG, LQD, TIP & \tbl{fact\_input\_return}\code{(ret\_log, close, adj\_close)} \\
+Currency trusts & FXE, FXY (spot plus foreign deposit rate) & \tbl{fact\_input\_return} \\
+Cash and policy rates & FRED \code{DFF}; ECB \code{DFR}; BoJ \code{IR01\_OCRT} & \tbl{fact\_input\_level} \\
+Real and nominal yields & FRED \code{DFII10}, \code{DGS10}, \code{T10YIE} & \tbl{fact\_input\_level} \\
+Term premium & NY Fed \code{ACM\_TP10} & \tbl{fact\_input\_level} \\
+Credit spreads & FRED \code{BAMLH0A0HYM2}, \code{BAMLC0A0CM}, \code{BAMLH0A3HYC}, \code{BAMLC0A4CBBB} (from May 2023) & \tbl{fact\_input\_level} \\
+Financial conditions & Chicago Fed NFCI, first releases on publication dates (\code{FRED:NFCI@release}) & \tbl{fact\_input\_level} \\
+Equity volatility & FRED \code{VIXCLS} & \tbl{fact\_input\_level} \\
+US Treasury curve & FRED \code{DGS1MO}--\code{DGS30} & \tbl{fact\_input\_level} $\bowtie$ \tbl{ref\_level\_series} \\
+Country CAPE & Barclays (USA, Europe, Japan) & \tbl{fact\_cape\_country} \\
+US valuation, CPI, GS10 & Shiller & \tbl{fact\_shiller\_us} \\
+Ten-year anchor & latest forecast run & \tbl{return\_forecast\_run.result} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\lineage{Yahoo Finance, warehouse (prices); FRED, ALFRED, ECB, BoJ, NY Fed (levels);
+Barclays Indices, Shiller (valuation).}
+{The tables of Table~\ref{tab:inputs}.}
+{Inputs only; the run is stored in \tbl{relative\_value\_run}.}
+{\code{pipeline/relative\_value.py: load\_inputs, FUNDS, LEVELS}.}
+
+Where the database cannot supply what the method wants --- credit spreads before May
+2023, forward earnings, euro-area and Japanese real yields, activity and CPI releases
+--- the substitute is named in the run's caveats rather than hidden
+(Section~\ref{sec:caveats}).
+
+% =====================================================================
+\section{The views}
+
+\begin{table}[htbp]
+\centering
+\caption{The nine views. $s_g$ and $s_\pi$ are the hand-set signs of the pair's exposure
+to growth and inflation momentum (0: no macro signal).}
+\label{tab:views}
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{33mm}lllrrX@{}}
+\toprule
+\textbf{View} & \textbf{Long} & \textbf{Short} & \textbf{Hedge} & $s_g$ & $s_\pi$ & \textbf{Value measure} \\
+\midrule
+US equities vs TIPS & SPY & TIP & & $+1$ & $-1$ & excess CAPE yield (Shiller) \\
+High yield vs inv.\ grade & HYG & LQD & & $+1$ & 0 & distribution-yield gap \\
+Europe vs US equities & VGK & SPY & FXE, ECB & 0 & 0 & CAPE earnings-yield gap \\
+Japan vs US equities & EWJ & SPY & FXY, BoJ & 0 & 0 & CAPE earnings-yield gap \\
+EM vs US equities & EEM & SPY & & 0 & 0 & distribution-yield gap \\
+TIPS vs nominals & TIP & IEF & & 0 & $+1$ & minus the 10y breakeven \\
+Treasuries 7--10y vs cash & IEF & cash & & $-1$ & $-1$ & ACM term premium \\
+Commodities vs cash & DBC & cash & & $+1$ & $+1$ & --- \\
+Gold vs cash & GLD & cash & & $-1$ & $+1$ & --- \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The macro signs follow the growth $\times$ inflation quadrants read as momentum:
+equities and credit gain when growth accelerates, duration and gold when it slows,
+TIPS, commodities and gold when inflation rises. The regional equity pairs carry no
+sign, because no regime favours Europe or Japan over the US reliably enough to state
+one.
+
+\lineage{Definitions in code.}
+{---}
+{Copied into each run: \tbl{relative\_value\_run.result.views[*]}\code{(id, label, long,
+short, hedge, note)}.}
+{\code{pipeline/relative\_value.py: View, VIEWS}.}
+
+% =====================================================================
+\section{Standardising}
+
+\subsection{The expanding $z$-score}
+
+Each raw signal $X_m$ is standardised against every value up to and including it:
+
+\eqn{z_m = \operatorname{clip}\Bigl(\frac{X_m - \bar X_{\le m}}{s_{\le m}},\,-3,\,3\Bigr),
+\label{eq:z}}
+\eqn{\bar X_{\le m} = \frac{1}{n_m}\sum_{j\le m}X_j,\qquad
+s^2_{\le m} = \frac{1}{n_m-1}\sum_{j\le m}\bigl(X_j-\bar X_{\le m}\bigr)^2,}
+
+defined once $n_m \ge 60$ months. The score's history is therefore what it would have
+said at the time; appending later observations never changes an earlier $z$.
+
+\lineage{Derived.}
+{The raw signal series below.}
+{Each month's $z$ per signal in \tbl{relative\_value\_run.result.views[*].history}
+\code{[\{month, score, value, carry, trend, macro\}]} (last 36 months).}
+{\code{core/relative\_value.py: expanding\_z}; \code{Assumptions.min\_history\_months,
+z\_clip}.}
+
+\subsection{Where today sits}
+
+For the page, the latest value is also described against its whole history:
+level, $z$ (clipped and raw), the history's mean and standard deviation, the
+percentile rank $\hat F(X_{\text{now}}) = n^{-1}\#\{j: X_j \le X_{\text{now}}\}$ and
+the span. An equal-width histogram over the range of the history and today's value
+(24 bins) shows its shape, with the empirical 2.5\% and 97.5\% quantiles marked:
+quantiles rather than $\pm1.96\,s$, because these histories are skewed and
+fat-tailed.
+
+\lineage{Derived.}
+{The raw signal series.}
+{\tbl{relative\_value\_run.result.views[*].signals[k]}\code{(z, raw, mean, pct, n,
+from, as\_of, dist\{lo, hi, counts, current, pct, p025, p975\})}.}
+{\code{core/relative\_value.py: describe\_last, distribution}.}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{rv-distribution}
+\caption{Three signal histories as the page draws them: Japan against US equities
+(value, the CAPE earnings-yield gap), Treasuries against cash (trend $z$), US equities
+against TIPS (value, excess CAPE yield). Red: today; shaded: outside the central 95\%.
+Source: \tbl{relative\_value\_run.result.views[*].signals[*].dist}.}
+\label{fig:dist}
+\end{figure}
+
+% =====================================================================
+\section{The pair}
+\label{sec:pair}
+
+\paragraph{Excess returns} A dollar leg's daily log excess return is its log total
+return less the daily cash rate, $x_t = r_t - \ln(1+\text{DFF}_t/100)/252$, the rate
+carried forward across days without a print. A currency-hedged leg is the fund's
+return less its CurrencyShares trust's: the trust earns spot plus the foreign
+deposit rate, so the difference is the hedged return over the foreign rate,
+$x^{\text{hedged}}_t = r^{\text{fund}}_t - r^{\text{trust}}_t$.
+
+\paragraph{Volatility-neutral weight} Without scaling, a 16\%-volatility equity fund
+against a 6\%-volatility bond fund is an equity position with a bond hedge. The short
+leg is held at the ratio of trailing volatilities, lagged a day so the weight is known
+before the return it applies to:
+
+\eqn{w_t = \frac{\operatorname{sd}_{252}\bigl(x^{L}\bigr)_{t-1}}{\operatorname{sd}_{252}\bigl(x^{S}\bigr)_{t-1}},\qquad
+p_t = x^{L}_t - w_t\,x^{S}_t,}
+
+with at least 80\% of the window observed; against cash $w_t = 0$ and $p_t = x^{L}_t$.
+The pair's volatility is $\sigma_v = \sqrt{12}\operatorname{sd}\bigl(\sum_{t\in m}p_t\bigr)$
+over its monthly sums.
+
+\lineage{Derived.}
+{\tbl{fact\_input\_return.ret\_log} (legs and trusts); \tbl{fact\_input\_level}
+(\code{FRED:DFF}).}
+{\tbl{relative\_value\_run.result.views[*]}\code{(weight\_short, pair\_vol, pair\_from)}.}
+{\code{core/relative\_value.py: vol\_neutral\_pair};
+\code{pipeline/relative\_value.py: excess\_daily, \_daily\_cash}.}
+
+% =====================================================================
+\section{The four signals}
+\label{sec:signals}
+
+\subsection{Value}
+
+The valuation spread behind each view, monthly, oriented so that higher means the long
+leg is cheaper, then $z^{V}_m$ by \eqref{eq:z}:
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{34mm}>{\raggedright\arraybackslash}p{58mm}X@{}}
+\toprule
+\textbf{View} & \textbf{Raw value signal $X^{V}_m$} & \textbf{From} \\
+\midrule
+US equities vs TIPS & $\mathrm{ECY}_m = 1/\mathrm{CAPE}_m - \bigl(\mathrm{GS10}_m - \pi^{10y}_m\bigr)$, $\pi^{10y}_m = (\mathrm{CPI}_m/\mathrm{CPI}_{m-120})^{1/10}-1$ & Shiller, 1881 \\
+Europe, Japan vs US & $1/\mathrm{CAPE}^{\text{region}}_m - 1/\mathrm{CAPE}^{\text{USA}}_m$ (both Barclays) & Barclays, 1982 \\
+EM vs US & $d^{\text{EEM}}_m - d^{\text{SPY}}_m$ (trailing 12-month distribution yields) & fund, 2004 \\
+High yield vs IG & $d^{\text{HYG}}_m - d^{\text{LQD}}_m$ & fund, 2008 \\
+TIPS vs nominals & $-\,\mathrm{T10YIE}_m$ & FRED, 2003 \\
+Treasuries vs cash & $\mathrm{ACM\_TP10}_m$ & NY Fed, 2000 \\
+Commodities, gold & none: no futures curve, no valuation measure & --- \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Each choice trades the ideal measure for one with decades of history. The excess CAPE
+yield uses one construction from 1881 to today so its $z$ compares like with like; the
+TIPS real yield (the natural partner) starts in 2003, too short for the norm, and is
+shown in the level column instead. Credit uses distribution yields because the ICE
+BofA OAS on FRED starts only in May 2023. The emerging-market view compares
+distribution yields because no EM CAPE is long enough for a norm.
+
+\lineage{Shiller; Barclays Indices; fund distributions; FRED; NY Fed.}
+{\tbl{fact\_shiller\_us}\code{(cape, gs10, cpi)}; \tbl{fact\_cape\_country}
+(\code{source='barclays'}); \tbl{fact\_input\_return}\code{(close, adj\_close)};
+\tbl{fact\_input\_level} (\code{FRED:T10YIE}, \code{NYFED:ACM\_TP10}).}
+{\tbl{relative\_value\_run.result.views[*].signals.value}\code{(z, raw, mean, pct, n,
+from, as\_of, label, how, licence, dist)}; the spread as quoted in
+\code{views[*].spread\{label, value, note\}}.}
+{\code{pipeline/relative\_value.py: \_value, \_shiller\_ecy, view\_spread};
+\code{core/returns.py: income\_yield}.}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{rv-ecy}
+\caption{The value signal of US equities against TIPS: Shiller's excess CAPE yield since
+1881 with its expanding mean and $\pm1$ standard deviation (top), and the expanding
+$z$ the score uses (bottom). Source: \tbl{fact\_shiller\_us}.}
+\label{fig:ecy}
+\end{figure}
+
+\subsection{Carry}
+
+What the pair earns if prices do not move, per leg over the relevant cash rate, then
+combined at the volatility weight and standardised:
+
+\eqn{X^{C}_m = c^{L}_m - w_m\,c^{S}_m,\qquad z^{C}_m = z\bigl(X^{C}\bigr)_m .}
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{36mm}X@{}}
+\toprule
+\textbf{Leg} & \textbf{Carry $c_m$} \\
+\midrule
+IEF, TLT, AGG & $y(M) + D\,\bigl(y(M)-y(M-1)\bigr) - \text{DFF}_m$, off the month-end curve ($M$ = 8.5, 25, 8 years) \\
+TIP & $\mathrm{DFII10}_m + \pi^{3m}_m - \text{DFF}_m$, with $\pi^{3m}_m = (\mathrm{CPI}_m/\mathrm{CPI}_{m-3})^4 - 1$ (not seasonally adjusted, as TIPS accrue) \\
+GLD & $-\,\text{DFF}_m$: the cash gold forgoes \\
+DBC & none: no futures curve, so no roll yield \\
+Other funds & $d_m - r^{\text{short}}_m$: trailing distribution yield less cash, or less the foreign short rate (ECB, BoJ) for a hedged leg \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Policy rates are step functions, so a rate that last changed months ago is carried to
+every month-end since. The EM view has no carry signal: its carry would be the yield
+spread that is already its value signal.
+
+\lineage{FRED, ECB, BoJ; fund distributions; Shiller CPI.}
+{\tbl{fact\_input\_level} (\code{FRED:DFF}, \code{ECB:DFR}, \code{BOJ:IR01\_OCRT},
+\code{FRED:DFII10}, US curve), \tbl{fact\_input\_return}, \tbl{fact\_shiller\_us.cpi}.}
+{\tbl{relative\_value\_run.result.views[*].signals.carry}\code{(z, raw, mean, pct, n,
+how, dist)}.}
+{\code{pipeline/relative\_value.py: leg\_carry, \_bond\_carry, \_cpi\_3m,
+\_monthly\_rate}; \code{core/returns.py: interpolate\_yield, rolldown}.}
+
+\subsection{Trend}
+
+The return of the pair from twelve months ago to one month ago, over its volatility
+\citep{moskowitz2012}. With $\ell_m = \sum_{t\le m}p_t$ the cumulative log level at
+month-end $m$ and $\sigma_m$ the annualised volatility of $p$ over the trailing 252
+days:
+
+\eqn{R^{12-1}_m = \ell_{m-1} - \ell_{m-12},\qquad
+z^{T}_m = \operatorname{clip}\Biggl(\frac{R^{12-1}_m}{\sigma_m\sqrt{11/12}},\,-3,\,3\Biggr).}
+
+Under no drift and independent returns $R^{12-1}_m$ has variance $\sigma^2\cdot11/12$,
+so $z^{T}$ is already standard normal and needs no history; the skipped month avoids
+the one-month reversal. The page also shows whether the level sits above its
+ten-month average of month-ends \citep{faber2007}.
+
+\lineage{Derived from the pair.}
+{\tbl{fact\_input\_return.ret\_log}; \tbl{fact\_input\_level} (cash).}
+{\tbl{relative\_value\_run.result.views[*].signals.trend}\code{(z, ret, vol,
+above\_sma, pct, dist, as\_of)}; per class in \code{result.classes[*](trend\_z,
+ret\_12\_1, above\_sma)}.}
+{\code{core/relative\_value.py: trend, month\_end}.}
+
+\subsection{Macro}
+
+Growth and inflation momentum come from the market series the database holds: growth
+as minus the three-month change in the Chicago Fed NFCI (first releases on their
+publication dates; easing financial conditions are what growth looks like in a market
+series), inflation as the three-month change in the 10-year breakeven:
+
+\eqn{z^{g}_m = z\bigl(-(\mathrm{NFCI}_m - \mathrm{NFCI}_{m-3})\bigr)_m,\qquad
+z^{\pi}_m = z\bigl(\mathrm{T10YIE}_m - \mathrm{T10YIE}_{m-3}\bigr)_m .}
+
+A view's macro signal averages the two, signed by its exposure, over the exposures it
+has; a view with neither sign has no macro signal rather than a zero:
+
+\eqn{z^{M}_{v,m} = \operatorname{clip}\Biggl(\frac{s^{v}_g\,z^{g}_m + s^{v}_\pi\,z^{\pi}_m}{\lvert s^{v}_g\rvert + \lvert s^{v}_\pi\rvert},\,-3,\,3\Biggr).}
+
+\paragraph{Regime label} Both inputs are momentum, so the words are about direction.
+With the band $b = 0.5$, growth is \emph{accelerating} if $z^g\ge b$, \emph{slowing}
+if $z^g\le -b$ and \emph{steady} otherwise, inflation \emph{rising}, \emph{falling} or
+\emph{steady} likewise; a quadrant is named only when both clear the band. The level
+words the quadrants usually carry --- recession, stagflation, reflation --- are not
+used: momentum below normal is a slowdown, not a contraction. Since 2008 at $\pm0.5$
+the growth proxy shows a direction in about 12\% of months and inflation in 43\%.
+The label is narrative only; the scores use the continuous $z$.
+
+\lineage{Chicago Fed via ALFRED (NFCI first releases); FRED (\code{T10YIE},
+\code{VIXCLS}).}
+{\tbl{fact\_input\_level} (\code{FRED:NFCI@release}, \code{FRED:T10YIE},
+\code{FRED:VIXCLS}).}
+{\tbl{relative\_value\_run.result.macro}\code{\{growth\{z, raw, as\_of, how\},
+inflation\{\dots\}, regime\{growth, inflation, quadrant, label, band\}, vix\{level, z,
+pct\}\}}; per view \code{views[*].signals.macro\{z, s\_growth, s\_inflation, dist\}}.}
+{\code{core/relative\_value.py: macro\_signal, regime, REGIME\_BAND};
+\code{pipeline/relative\_value.py: macro\_state}.}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{rv-macro}
+\caption{Growth and inflation momentum since 2006 with the $\pm0.5$ band (left), and
+every month in the growth $\times$ inflation plane with the latest month in red
+(right). Source: \tbl{fact\_input\_level} (\code{FRED:NFCI@release},
+\code{FRED:T10YIE}).}
+\label{fig:macro}
+\end{figure}
+
+% =====================================================================
+\section{From signals to positions}
+\label{sec:score}
+
+\subsection{The composite score}
+
+With signal weights $\omega_k$ (0.25 each by default) renormalised over the signals a
+view actually has,
+
+\eqn{S_{v,m} = \frac{\sum_{k\in\mathcal{K}_{v,m}}\omega_k\,z^{k}_{v,m}}{\sum_{k\in\mathcal{K}_{v,m}}\omega_k},\qquad
+\mathcal{K}_{v,m} = \{k\in\{V,C,T,M\}: \omega_k>0,\ z^{k}_{v,m}\ \text{defined}\}.}
+
+A view with no valuation measure is scored on what it has: scoring the missing signal
+as zero would read as ``fairly valued'', which nobody measured. Signals are carried
+forward at most two months to fill a late print.
+
+\lineage{Derived.}
+{The four signals.}
+{\tbl{relative\_value\_run.result.views[*]}\code{(score, weights\_used, history)}.}
+{\code{core/relative\_value.py: composite, composite\_frame};
+\code{pipeline/relative\_value.py: build\_view}.}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{rv-scorecard}
+\caption{The scorecard of run \code{faceaa0c8a37} (1 December 2026, prices to
+28 October): the four signals and the composite of each view, with the stance.
+Source: \tbl{relative\_value\_run.result.views}.}
+\label{fig:scorecard}
+\end{figure}
+
+\subsection{Stance}
+
+\eqn{\text{stance}(S) = \begin{cases}
+\text{neutral} & \lvert S\rvert < 0.25,\\
+\text{lean over-/underweight} & 0.25 \le \lvert S\rvert < 0.75,\\
+\text{over-/underweight} & \lvert S\rvert \ge 0.75,
+\end{cases}}
+
+the side given by the sign of $S$.
+
+\subsection{Tilt and the tracking-error budget}
+
+The active weight on the long leg is proportional to the score and capped; the short
+leg is held at the volatility-neutral weight, so a view's tracking error is
+$\lvert a_v\rvert\sigma_v$:
+
+\eqn{a^{\text{raw}}_v = \operatorname{clip}(k\,S_v,\,-a_{\max},\,a_{\max}),\qquad
+\mathrm{TE} = \Bigl(\sum_v (a^{\text{raw}}_v\sigma_v)^2\Bigr)^{1/2},}
+\eqn{a_v = a^{\text{raw}}_v\cdot\min\Bigl(1,\frac{\mathrm{TE}^{\max}}{\mathrm{TE}}\Bigr),}
+
+with $k = 0.02$, $a_{\max} = 5\%$ and $\mathrm{TE}^{\max} = 2\%$. All tilts are scaled by
+the same factor, so the ranking survives. The total treats the views as independent;
+three views share US equities as a leg, so the true tracking error is higher, and the
+page says so. On the run of Figure~\ref{fig:scorecard} the unscaled tracking error is
+0.58\%, inside the budget.
+
+\subsection{The no-trade band}
+
+A view whose score moved less than $\delta = 0.25$ since the previous month is held:
+$\text{act}_v = \lvert S_{v,m} - S_{v,m-1}\rvert > \delta$, and a view with no score
+last month counts as new. This keeps a noisy score from turning the portfolio over.
+
+\lineage{Derived; heuristics with stated defaults.}
+{Scores, pair volatilities.}
+{\tbl{relative\_value\_run.result.views[*]}\code{(stance, tilt, te, previous, change,
+act)}; \code{result.sizing\{te\_total, te\_unscaled, scale, te\_budget\}}; thresholds
+in \tbl{relative\_value\_run.assumptions}\code{(neutral, strong, k, a\_max, te\_budget,
+no\_trade)}.}
+{\code{core/relative\_value.py: stance, tilts, band\_decision}.}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{rv-history}
+\caption{The composite score of each view over the last 36 months. Shaded: the neutral
+zone $\lvert S\rvert<0.25$; dotted: the full-weight threshold $\pm0.75$. Source:
+\tbl{relative\_value\_run.result.views[*].history}.}
+\label{fig:history}
+\end{figure}
+
+% =====================================================================
+\section{The ten-year anchor}
+
+Each view is set beside the building blocks' verdict on the same pair. With $g_L$,
+$g_S$ the ten-year expected compound returns of the legs and $c$ the forecast's cash
+rate,
+
+\eqn{A_v = (g_L - c) - w_v\,(g_S - c),\qquad A^{\sigma}_v = A_v/\sigma_v ,}
+
+the short leg entering at the current volatility weight (zero against cash). Three
+legs the forecast does not cover get the bond building block with the yield unchanged:
+
+\eqn{g_{\text{TIP}} = \mathrm{DFII10} + \pi,}
+\eqn{g_{\text{HYG}} = y(4) + \mathrm{OAS}_{\text{HY}} - PD_{\text{HY}}\cdot LGD,\qquad
+g_{\text{LQD}} = y(8.5) + \mathrm{OAS}_{\text{IG}} - PD_{\text{IG}}\cdot LGD .}
+
+A class table ranks every class by its ten-year expected excess return per unit of
+strategic risk, $(g_k - c)/\sigma_k$, beside its own trend $z$. On the run of
+Figure~\ref{fig:scorecard} international bonds (0.38) and the US aggregate (0.33) lead
+and US equities ($-0.31$) trail.
+
+\lineage{The latest ten-year forecast run; FRED.}
+{\tbl{return\_forecast\_run}\code{(run\_id, created\_at, result.blocks, result.cash,
+result.meta.inflation)}; \tbl{fact\_input\_level} (\code{FRED:DFII10}, OAS series,
+US curve); \tbl{fact\_input\_return} (volatility of TIP, HYG, LQD).}
+{\tbl{relative\_value\_run.result.views[*].anchor}\code{\{long\_excess, short\_excess,
+pair\_excess, per\_risk\}}, \code{result.classes[*]\{fund, expected, excess, vol,
+per\_risk, rank, trend\_z, source\}}; the anchor's run id in
+\tbl{relative\_value\_run.forecast\_run\_id}.}
+{\code{pipeline/relative\_value.py: leg\_expectations, anchor, class\_rows}.}
+
+% =====================================================================
+\section{Credit arithmetic}
+
+What a spread pays after expected defaults, and how much widening it absorbs:
+
+\eqn{\mathrm{EL} = PD\times LGD,\qquad
+\text{excess} = s - \mathrm{EL},\qquad
+PD^{\star} = \frac{s}{LGD},}
+\eqn{\text{cushion} = \frac{s - \mathrm{EL}}{D_s},\qquad
+\text{cover} = \frac{PD^{\star}}{PD},}
+
+with $PD$ the baseline default rate (Moody's US speculative-grade forecast of 3.7\%
+for December 2026 by default, which counts issuers and includes loans and so
+overstates a bond index; a low case of 2.0\% shows how much that matters), $LGD = 60\%$
+and spread durations of 3.5 (high yield) and 7 (investment grade). On 28 October 2026
+the high-yield OAS of 3.14\% leaves 0.92\% after expected losses, absorbs 26\,bp of
+widening over a year and breaks even at a 5.2\% default rate.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{rv-credit}
+\caption{High-yield break-even: expected loss against the default rate, the current
+OAS, and the two default-rate assumptions. Source:
+\tbl{relative\_value\_run.result.credit}.}
+\label{fig:credit}
+\end{figure}
+
+\lineage{FRED ICE BofA OAS (from 15 May 2023); assumptions.}
+{\tbl{fact\_input\_level} (\code{FRED:BAMLH0A0HYM2}, \code{BAMLC0A0CM},
+\code{BAMLH0A3HYC}, \code{BAMLC0A4CBBB}).}
+{\tbl{relative\_value\_run.result.credit}\code{\{hy, hy\_low\_pd, ig\{spread, pd, lgd,
+el, excess, pd\_star, cushion, cover\}, hy\_oas\_change\_3m, ccc\_oas, bbb\_oas,
+oas\_from\}}.}
+{\code{core/relative\_value.py: credit\_breakeven}; \code{pipeline/relative\_value.py:
+credit\_detail}.}
+
+% =====================================================================
+\section{Levels and spreads as quoted}
+
+Beside the $z$-scores the page shows the numbers a reader would quote for each leg, and
+the spread the value $z$ ranks, each with its source, because the sources differ in
+ways that matter: Shiller's and Barclays' US CAPE are not the same number (39.35 and
+40.71 at the latest prints), Shiller's earnings run months behind his prices, and a
+credit yield here is the Treasury yield plus the OAS, not an index yield-to-worst.
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{34mm}X@{}}
+\toprule
+\textbf{View} & \textbf{Levels shown (source)} \\
+\midrule
+US equities vs TIPS & CAPE 40.7 and trailing P/E 26.1 (Shiller); TIPS real yield 2.67\% (\code{DFII10}) \\
+High yield vs IG & yield $y(4)+\mathrm{OAS}$ 7.96\% and OAS 314\,bp; $y(8.5)+\mathrm{OAS}$ 5.86\% and 86\,bp \\
+Europe, Japan vs US & Barclays CAPE 22.3, 29.9 against 39.4 \\
+EM vs US & distribution yields 1.96\% and 1.08\% \\
+TIPS vs nominals & real yield 2.67\%, curve at 8.5y 5.00\%, breakeven 2.35\% \\
+Treasuries vs cash & curve at 8.5y 5.00\%, cash 3.88\%, ACM term premium 0.94\% \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\lineage{Shiller, Barclays, FRED, NY Fed, fund distributions.}
+{As for the signals.}
+{\tbl{relative\_value\_run.result.views[*].levels[*]}\code{\{leg, fund, label, value,
+unit, as\_of, source, note\}}, \code{views[*].spread}, \code{views[*].detail}.}
+{\code{pipeline/relative\_value.py: view\_levels, view\_spread}.}
+
+% =====================================================================
+\section{Runs, summaries and caveats}
+\label{sec:caveats}
+
+\subsection{Persistence}
+
+A run is stored with the assumptions it used, like a forecast run, and the page opens
+on the latest one. A stored run's assumptions are read back by today's code: a setting
+the code no longer has is dropped and one added since takes its default.
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Column & Content \\
+\midrule
+\tbl{relative\_value\_run.as\_of} & run date \\
+\tbl{relative\_value\_run.data\_as\_of} & the last price date the signals saw \\
+\tbl{relative\_value\_run.forecast\_run\_id} & the ten-year anchor (\tbl{return\_forecast\_run}) \\
+\tbl{relative\_value\_run.assumptions} & weights, clip, minimum history, regime band, stance thresholds, no-trade band, $k$, $a_{\max}$, TE budget, credit PD, LGD, spread durations \\
+\tbl{relative\_value\_run.result} & \code{macro, views, sizing, classes, credit, licences, caveats} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{The language-model summary}
+
+An optional summary by DeepSeek writes the prose around the run --- which signals drive
+a view, where they disagree, what would change the picture --- and nothing else. It is
+shown a compact, already formatted extract of the run in which every figure is a
+string as the page prints it; licensed valuation series pass only their $z$ and
+percentile. Its reply must be one JSON object of a fixed shape, and every number in it
+is looked up in the extract: a reply with a number the extract does not contain is
+returned once with the offending numbers named and refused if the second still has
+one. A refused summary is never stored.
+
+\lineage{DeepSeek (JSON mode).}
+{\tbl{relative\_value\_run.result} (extract hashed as \code{payload\_sha}).}
+{\tbl{relative\_value\_summary}\code{(run\_id, model, payload\_sha, content,
+attempts, prompt\_tokens, cached\_tokens, completion\_tokens)}.}
+{\code{app/ai/summarise.py: payload, unverified, validate, summarise};
+\code{POST /api/returns/relative/summary}.}
+
+\subsection{Caveats stored with each run}
+
+\begin{itemize}
+\item Price data older than seven days, or a ten-year anchor older than a month, is
+  flagged with the date.
+\item Credit spreads start on 15 May 2023, too short for a norm: the high-yield value
+  signal uses HYG and LQD distribution yields.
+\item No forward earnings: US valuation is Shiller's excess CAPE yield, not a forward
+  P/E.
+\item Euro-area and Japanese real yields are not observable here: the regional views
+  compare CAPE earnings yields rather than equity risk premia.
+\item Macro is read from market proxies; the regime signs are set by hand, not
+  estimated.
+\item Tilts treat the views as independent.
+\item The signals' out-of-sample record is not measured: the scores are a structured
+  reading of the data, not a tested strategy.
+\end{itemize}
+
+\begin{center}\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+Route & Purpose \\
+\midrule
+\code{GET /api/returns/relative/defaults} & default assumptions \\
+\code{POST /api/returns/relative/run}, \code{GET .../run/\{job\}} & score with given assumptions \\
+\code{GET /api/returns/relative/latest}, \code{/runs}, \code{/runs/\{id\}} & stored runs \\
+\code{POST /api/returns/relative/summary} & the checked summary \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{lstlisting}
+python -m backend.pipeline.relative_value                    # score and store a run
+python -m backend.pipeline.relative_value --keep-assumptions # with the last run's settings
+\end{lstlisting}
+
+% =====================================================================
+\section{Limits}
+
+\begin{description}[leftmargin=1.4em,style=nextline,itemsep=0.35ex]
+\item[No out-of-sample record.] The composite has not been backtested as a strategy; its
+  weights and thresholds are heuristics.
+\item[The growth proxy is financial conditions.] An activity series such as the CFNAI
+  would be a closer measure of growth momentum; replacing NFCI is open.
+\item[Short credit history.] The OAS-based measures cannot carry a $z$ until the series
+  is long enough.
+\item[Independence in sizing.] Shared legs make the views correlated; the tracking
+  error is understated.
+\item[Hand-set regime signs.] The macro exposures are economic priors, not estimates.
+\end{description}
+
+% =====================================================================
+\appendix
+\section{Default assumptions}
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{62mm}>{\raggedright\arraybackslash}p{30mm}X@{}}
+\toprule
+Field & Default & Meaning \\
+\midrule
+\code{w\_value}, \code{w\_carry}, \code{w\_trend}, \code{w\_macro} & 0.25 each & signal weights \\
+\code{z\_clip} & 3.0 & clip of every $z$ \\
+\code{min\_history\_months} & 60 & months before a $z$ is defined (at least 24) \\
+\code{regime\_band} & 0.5 & band for ``steady'' growth or inflation \\
+\code{neutral}, \code{strong} & 0.25, 0.75 & stance thresholds on $\lvert S\rvert$ \\
+\code{no\_trade} & 0.25 & monthly score change needed to act \\
+\code{k}, \code{a\_max} & 0.02, 0.05 & tilt per unit score; cap \\
+\code{te\_budget} & 0.02 & tracking-error budget \\
+\code{hy\_pd}, \code{hy\_pd\_low}, \code{ig\_pd} & 3.7\%, 2.0\%, 0.1\% & default rates \\
+\code{lgd} & 0.60 & loss given default \\
+\code{hy\_spread\_duration}, \code{ig\_spread\_duration} & 3.5, 7.0 & spread durations \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Lineage index}
+
+\begingroup\small
+\setlength{\LTleft}{0pt}\setlength{\LTright}{0pt}
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.27\textwidth}>{\raggedright\arraybackslash}p{0.38\textwidth}>{\raggedright\arraybackslash}p{0.29\textwidth}@{}}
+\toprule
+\textbf{Quantity} & \textbf{Stored in (\tbl{relative\_value\_run.result})} & \textbf{Read from} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Quantity} & \textbf{Stored in (\tbl{relative\_value\_run.result})} & \textbf{Read from} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+Pair weight, volatility & \code{views[*].weight\_short, pair\_vol} & \tbl{fact\_input\_return}, \tbl{fact\_input\_level} \\
+Value signal & \code{views[*].signals.value} & \tbl{fact\_shiller\_us}, \tbl{fact\_cape\_country}, \tbl{fact\_input\_return}, \tbl{fact\_input\_level} \\
+Carry signal & \code{views[*].signals.carry} & \tbl{fact\_input\_level}, \tbl{fact\_input\_return}, \tbl{fact\_shiller\_us} \\
+Trend signal & \code{views[*].signals.trend} & \tbl{fact\_input\_return} \\
+Macro signal, regime & \code{views[*].signals.macro}, \code{macro} & \tbl{fact\_input\_level} \\
+Signal histograms & \code{views[*].signals[*].dist} & derived \\
+Composite, stance & \code{views[*].score, stance, weights\_used} & derived \\
+Score history & \code{views[*].history} & derived \\
+Tilt, TE, band & \code{views[*].tilt, te, change, act}; \code{sizing} & derived \\
+Ten-year anchor & \code{views[*].anchor}; \code{classes} & \tbl{return\_forecast\_run} \\
+Credit break-even & \code{credit} & \tbl{fact\_input\_level} \\
+Levels, spreads & \code{views[*].levels, spread, detail} & as for the signals \\
+Caveats, licences & \code{caveats, licences} & \tbl{ref\_data\_licence} \\
+Assumptions & \tbl{relative\_value\_run.assumptions} & request \\
+Summary & \tbl{relative\_value\_summary.content} & DeepSeek \\
+\end{longtable}
+\endgroup
+
+% =====================================================================
+\begin{thebibliography}{99}
+\small
+\bibitem[Adrian et al.(2013)]{adrian2013}
+Adrian, T., Crump, R., Moench, E. (2013). Pricing the term structure with linear
+regressions. \emph{Journal of Financial Economics} 110(1), 110--138.
+
+\bibitem[Asness et al.(2013)]{asness2013}
+Asness, C., Moskowitz, T., Pedersen, L. (2013). Value and momentum everywhere.
+\emph{Journal of Finance} 68(3), 929--985.
+
+\bibitem[Faber(2007)]{faber2007}
+Faber, M. (2007). A quantitative approach to tactical asset allocation.
+\emph{Journal of Wealth Management} 9(4), 69--79.
+
+\bibitem[Koijen et al.(2018)]{koijen2018}
+Koijen, R., Moskowitz, T., Pedersen, L., Vrugt, E. (2018). Carry.
+\emph{Journal of Financial Economics} 127(2), 197--225.
+
+\bibitem[Moskowitz et al.(2012)]{moskowitz2012}
+Moskowitz, T., Ooi, Y., Pedersen, L. (2012). Time series momentum.
+\emph{Journal of Financial Economics} 104(2), 228--250.
+
+\bibitem[Shiller(2015)]{shiller2015}
+Shiller, R. (2015). \emph{Irrational Exuberance}, 3rd ed. Princeton University Press.
+\end{thebibliography}
+
+\end{document}
