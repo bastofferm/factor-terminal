@@ -146,22 +146,57 @@ RETURN_INPUT_LEVELS: list[tuple[str, str]] = [
     ("NYFED:ACM_FIT10", "NY Fed ACM 10Y fitted yield (return forecast input)"),
 ]
 
-# Monthly macro releases for the Return Forecasts > Macro page: the inflation and
-# activity the relative-value views are read against. Never factors, and nothing
-# in the scores reads them - the scorecard's macro signal keeps its market
-# proxies (NFCI first releases, the breakeven), which were known on their dates.
+# Macro releases for the Return Forecasts > Macro page, by region: the inflation
+# and activity the relative-value views are read against. Never factors, and
+# nothing in the scores reads them - the scorecard's macro signal keeps its
+# market proxies (NFCI first releases, the breakeven), which were known on their
+# dates.
 #
-# FRED serves these revised and dated by the month they describe (the first of
-# the month), not by the day they were published, and they are stored that way:
-# right for a page that describes history beside the spreads, wrong for anything
-# that would trade on them. The page says so. (series, name, unit)
+# They are stored as their sources serve them today: revised, and dated by the
+# period they describe (FRED: the first of the month), not by the day they were
+# published. Right for a page that describes history beside the spreads, wrong
+# for anything that would trade on them. The page says so.
+#
+# FRED ids are fetched by ingest_fred. The others are the AI_Analyst warehouse's
+# own series (ECB, Statistics Bureau of Japan, Cabinet Office, BOJ), copied by
+# sync_levels like the ECB and JGB curves; they are only as current as the
+# warehouse. Where FRED and the warehouse both carry a series the fresher one is
+# used: FRED's OECD feeds for euro-area unemployment and industrial production,
+# Japanese CPI and China stopped in 2021-2025. Series already registered for the
+# factors (the Bund and JGB curves, CISS, the policy rates) are not repeated.
+# (series, name, unit)
 MACRO_LEVELS: list[tuple[str, str, str]] = [
+    # United States
     ("FRED:CPIAUCSL", "CPI, all items, seasonally adjusted (Macro page)", "index"),
     ("FRED:CPILFESL", "CPI less food and energy, seasonally adjusted (Macro page)", "index"),
     ("FRED:CFNAIMA3", "Chicago Fed National Activity Index, 3-month average (Macro page)", "index"),
     ("FRED:INDPRO",   "Industrial production, seasonally adjusted (Macro page)", "index"),
     ("FRED:PAYEMS",   "Nonfarm payrolls, thousands, seasonally adjusted (Macro page)", "index"),
     ("FRED:UNRATE",   "Unemployment rate, seasonally adjusted (Macro page)", "percent"),
+    # Euro area
+    ("FRED:CP0000EZCCM086NEST", "Euro area HICP, all items, changing composition (Macro page)", "index"),
+    ("FRED:00XEFDEZCCM086NEST", "Euro area HICP excl. energy, food, alcohol, tobacco (Macro page)", "index"),
+    ("FRED:DEXUSEU", "US dollars per euro, noon buying rate (Macro page)", "index"),
+    ("ECB:UNEMPLOYMENT", "Euro area unemployment rate (Macro page, warehouse)", "percent"),
+    ("ECB:MNA_REAL_GDP_YOY", "Euro area real GDP, y/y, quarterly (Macro page, warehouse)", "percent"),
+    # Japan
+    ("STATJP:CPI_ALL", "Japan CPI, all items (Macro page, warehouse)", "index"),
+    ("STATJP:CPI_EX_FRESH_ENERGY", "Japan CPI less fresh food and energy (Macro page, warehouse)", "index"),
+    ("BOJ:CGPI_ALL", "Japan corporate goods price index (Macro page, warehouse)", "index"),
+    ("FRED:LRHUTTTTJPM156S", "Japan unemployment rate, seasonally adjusted (Macro page)", "percent"),
+    ("FRED:JPNPRINTO01GYSAM", "Japan industrial production, y/y (Macro page)", "percent"),
+    ("CAO_JP:CI_COIN", "Japan coincident composite index (Macro page, warehouse)", "index"),
+    # The warehouse names these two the other way round: CONS_CONF holds the
+    # Cabinet Office index (21.9 in April 2020), CONS_CONF_RAW something else.
+    ("CAO_JP:CONS_CONF", "Japan consumer confidence index (Macro page, warehouse)", "index"),
+    ("BOJ:TANKAN_LALL", "Tankan business conditions DI, large, all industries (Macro page, warehouse)",
+     "index"),
+    ("COMPUTE:JP_FSI", "Japan financial stress index (Macro page, warehouse)", "index"),
+    ("FRED:DEXJPUS", "Japanese yen per US dollar, noon buying rate (Macro page)", "index"),
+    # Emerging markets
+    ("FRED:DTWEXEMEGS", "Nominal emerging-market economies dollar index (Macro page)", "index"),
+    ("FRED:DALINTGDP29", "EM real GDP, PPP weights, Dallas Fed, quarterly (Macro page)", "index"),
+    ("FRED:DALINTEXP63", "EM merchandise exports, y/y, Dallas Fed (Macro page)", "percent"),
 ]
 
 # Policy rates for the FX carry approximation. The warehouse has no forward points,

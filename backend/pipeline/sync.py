@@ -718,9 +718,13 @@ def run(full: bool = False, security: str | None = None, quiet: bool = False,
     """Run the sync chain. Returns the number of failed steps.
 
     Separated from main() so the scheduler can call it without going through
-    argparse. `seed_only` writes the instrument and level-series registries and
-    nothing else: what the launcher runs when a pulled seed.py names a series the
-    database has not registered yet, so the next ingest fetches it.
+    argparse. `seed_only` writes the instrument and level-series registries, then
+    copies the warehouse's level series past each one's watermark: what the
+    launcher runs when a pulled seed.py names a series the database has not
+    registered yet. FRED series are fetched by the ingest that follows; a
+    warehouse series (ECB, the Japanese statistics) has no ingest of its own and
+    would otherwise stay empty until the next refresh. Copying levels is
+    incremental and touches nothing but fact_input_level.
     """
     steps = [
         ("seed_instruments",   lambda c: seed_instruments(c)),
@@ -736,7 +740,7 @@ def run(full: bool = False, security: str | None = None, quiet: bool = False,
     if security:
         steps.insert(6, ("security", lambda c: sync_security(c, security)))
     if seed_only:
-        steps = steps[:2]
+        steps = [s for s in steps if s[0] in ("seed_instruments", "seed_level_series", "levels")]
 
     with etl_run(JOB, mode="full" if full else "incremental") as run_id:
         for name, fn in steps:
@@ -762,7 +766,7 @@ def main() -> int:
                     help="ignore watermarks and re-read everything")
     ap.add_argument("--security", help="also pull one equity, e.g. US:AAPL")
     ap.add_argument("--seed-only", action="store_true",
-                    help="write the instrument and level-series registries only")
+                    help="write the registries and copy the warehouse's level series only")
     args = ap.parse_args()
     return 1 if run(full=args.full, security=args.security, seed_only=args.seed_only) else 0
 

@@ -226,7 +226,7 @@ function MacroNow({ rv }: { rv: NonNullable<Overview["relative_value"]> }) {
       <div className="flex items-baseline justify-between gap-4">
         <h2 className="label">The macro the views were scored in</h2>
         <Link href="/returns/macro" className="text-[11px] text-navy2 transition hover:text-navy">
-          {rv.macro_variables} series since 2000, against value and carry →</Link>
+          {rv.macro_variables} series since 2000 for the US, euro area, Japan and EMs →</Link>
       </div>
       <div className="mt-2.5 grid grid-cols-2 gap-x-5 gap-y-3 sm:grid-cols-4 xl:grid-cols-7">
         {rv.macro.map((m) => (
@@ -274,5 +274,5 @@ const PAGES: readonly WayInPage[] = [
   { href: "/returns/relative", label: "Relative Value & Timing", glyph: "pairs",
     when: "Nine pairs on value, carry, trend and macro: stance, tilt and a checked DeepSeek summary." },
   { href: "/returns/macro", label: "Macro", glyph: "compass",
-    when: "Inflation, growth, conditions, rates and equities since 2000, against each view's value and carry." },
+    when: "Inflation, growth, conditions, rates and equities since 2000 for the US, euro area, Japan and EMs, against each view's value and carry." },
 ];

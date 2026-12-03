@@ -172,17 +172,59 @@ def test_history_lines_everything_up_on_one_month_axis():
     ids = [v["id"] for v in h["variables"]]
     assert ids[:4] == ["cpi_yoy", "breakeven_10y", "inflation_momentum", "fed_funds"]
     assert "curve_10y3m" in ids
-    # Every variable the database does not hold is named, not dropped silently.
-    assert "Core CPI inflation, y/y" in h["missing"] and "Shiller CAPE" in h["missing"]
+    # Every variable the database does not hold is named, with its region, not
+    # dropped silently.
+    missing = {(m["region"], m["label"]) for m in h["missing"]}
+    assert ("us", "Core CPI inflation, y/y") in missing and ("us", "Shiller CAPE") in missing
+    assert ("jp", "CPI inflation, y/y") in missing
     cpi = next(v for v in h["variables"] if v["id"] == "cpi_yoy")
     assert cpi["values"][0] is None and cpi["values"][12] == pytest.approx(0.025, rel=1e-4)
-    assert "FRED CPIAUCSL" in cpi["source"]
+    assert "FRED CPIAUCSL" in cpi["source"] and cpi["region"] == "us"
     # A view with no value or carry keeps its row in the list but adds no correlation row.
     assert [v["id"] for v in h["views"]] == ["duration", "commodities"]
     cm = h["comovement"]
     assert cm["rows"] == [{"view": "duration", "signal": "value"}]
-    assert len(cm["levels"]["rho"][0]) == len(cm["cols"]) == len(h["variables"])
+    # One table per region, each over that region's variables only.
+    assert [r["id"] for r in h["regions"]] == ["us", "eu", "jp", "em"]
+    us = cm["regions"]["us"]
+    assert us["cols"] == ids
+    assert len(us["levels"]["rho"][0]) == len(us["cols"])
+    assert cm["regions"]["eu"]["cols"] == [] and cm["regions"]["eu"]["changes"]["rho"] == [[]]
+    assert cm["cols"] == us["cols"] and cm["changes"] == us["changes"]     # what older pages read
     assert len(h["views"][0]["value"]["raw"]) == n
+    # The EM inflation theme has no source, and says so.
+    assert {(g["region"], g["theme"]) for g in h["gaps"]} == {("em", "inflation")}
+
+
+def test_regional_variables_from_their_own_inputs():
+    months = pd.date_range("2000-01-31", "2012-12-31", freq="ME")
+    n = len(months)
+    days = pd.bdate_range("2000-01-03", "2012-12-31")
+    # The ECB rate is stored only on the days it changed; the Cabinet Office CI
+    # is interleaved with a normalised series dated the 1st of each month.
+    ecb = pd.Series([0.03, 0.02], pd.to_datetime(["2003-06-11", "2009-05-13"]))
+    ci_end = pd.Series(np.linspace(90, 110, n), months)
+    ci_first = pd.Series(np.full(n, 50.0), months - pd.offsets.MonthBegin(1))
+    ea_gdp = pd.Series(np.linspace(0.01, 0.02, n // 3), months[2::3][: n // 3])
+    lv = {"ecb": ecb, "jp_ci": pd.concat([ci_end, ci_first]).sort_index(),
+          "ea_gdp_yoy": ea_gdp,
+          "usd_per_eur": pd.Series(1.1 * 1.02 ** (np.arange(n) / 12), months)}
+    cape = {c: pd.Series(float(10 + i), months[60:]) for i, c in enumerate(mh.EM_CAPE)}
+    rets = {"VGK": pd.Series(np.log(1.08) / 252, days)}
+    out = {v.id: (v, s) for v, s in mh.variables(lv, None, rets, {}, cape=cape)}
+
+    dfr = out["eu_dfr"][1]
+    assert dfr.index[0] == pd.Timestamp("2003-06-30")                     # from the first decision
+    assert dfr.loc["2005-01-31"] == 0.03 and dfr.loc["2012-12-31"] == 0.02   # held between decisions
+    assert out["jp_ci"][1].min() >= 90                                    # the month-end index only
+    gdp = out["eu_gdp_yoy"][1]
+    assert gdp.loc["2000-03-31"] == gdp.loc["2000-05-31"]                 # held through the quarter
+    assert gdp.loc["2000-06-30"] > gdp.loc["2000-05-31"]                  # until the next one
+    assert out["eu_eurusd_12m"][1].iloc[-1] == pytest.approx(0.02, rel=1e-6)
+    assert out["eu_eq_12m"][1].dropna().iloc[-1] > 0.07
+    assert out["em_cape"][1].iloc[-1] == pytest.approx(12.5)              # median of 10..15
+    assert out["em_cape"][0].licence == "barclays" and out["eu_cape"][0].region == "eu"
+    assert out["em_cape"][1].index[0] == months[60]                       # only once all six exist
 
 
 def test_cpi_falls_back_to_shiller_and_says_so():

@@ -108,14 +108,18 @@ THE PAGES
 - Relative Value & Timing: nine pairs scored on value, carry, trend and macro,
   each a z against its own history; a stance, a tilt, a no-trade band, and a
   DeepSeek summary whose every number is checked against the run.
-- Macro: 24 monthly macro series since 2000 in five themes (inflation, growth,
-  financial conditions, interest rates, the equity market), the path of the
-  scorecard's growth and inflation momentum, and the correlation of every view's
-  value and carry input with every series, in levels or twelve-month changes.
-  A correlation counts only outside +-2/sqrt(n_eff), where n_eff discounts the
-  months for how persistent both series are. The CPI, activity and labour
-  series are revised data dated by reference month, not first releases; nothing
-  in the scores reads them.
+- Macro: monthly macro series since 2000 for four regions - the United
+  States, the euro area, Japan and emerging markets - each in five themes
+  (inflation, growth, financial conditions, interest rates, the equity market);
+  the path of the scorecard's growth and inflation momentum (US inputs); and
+  the correlation of every view's value and carry input with every series of
+  the region shown, in levels or twelve-month changes. A correlation counts only
+  outside +-2/sqrt(n_eff), where n_eff discounts the months for how persistent
+  both series are. The consumer-price, activity and labour series are revised
+  data dated by reference period, not first releases; nothing in the scores
+  reads them. Euro-area and Japanese statistics partly come from the AI_Analyst
+  warehouse and are only as current as it is. No current source has EM
+  consumer prices, and the page says so.
 - Factor Explorer: one factor at a time on the ORTHOGONALISED panel — series,
   cumulative return, rolling volatility, return distribution, QQ plot,
   autocorrelation, the full stationarity battery, and a raw-against-orthogonalised
