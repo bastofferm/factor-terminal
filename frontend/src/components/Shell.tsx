@@ -27,6 +27,10 @@ const HOME: Page = { href: "/", label: "Overview" };
 // they are current, and the run that makes them so. Looking at the series
 // themselves is Raw Explorer, which sits beside Factor Explorer because the two
 // answer the same question before and after the model touches the data.
+//
+// The two model sections open on an overview of their own - what the section
+// is, its state today, and a way into each page - between the section tab and
+// the working screens. Data has two pages and needs no such layer.
 const GROUPS: Group[] = [
   {
     label: "Data",
@@ -38,6 +42,7 @@ const GROUPS: Group[] = [
   {
     label: "Factor Risk",
     pages: [
+      { href: "/factor-risk", label: "Overview" },
       { href: "/factors", label: "Factor Explorer" },
       { href: "/raw", label: "Raw Explorer" },
       { href: "/matrix", label: "Covariance & PCA" },
@@ -48,8 +53,10 @@ const GROUPS: Group[] = [
   {
     label: "Return Forecasts",
     pages: [
+      { href: "/forecasts", label: "Overview" },
       { href: "/returns", label: "Ten-Year Forecasts" },
       { href: "/returns/relative", label: "Relative Value & Timing" },
+      { href: "/returns/macro", label: "Macro" },
     ],
   },
   {

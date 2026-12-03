@@ -949,9 +949,103 @@ export interface RvDefaults {
   summary: { configured: boolean; model: string };
 }
 
+// --- macro (Return Forecasts > Macro) --------------------------------------
+
+export type MacroTheme = "inflation" | "growth" | "conditions" | "rates" | "equity";
+
+/** Where a monthly series stands against the span the page shows. Changes are
+ *  in the series' own units (a decimal for a rate). */
+export interface MacroNow {
+  value: number; as_of: string;
+  chg_3m: number | null; chg_12m: number | null;
+  pct: number; min: number; max: number; mean: number; n: number; from: string;
+}
+
+export interface MacroVariable {
+  id: string; theme: MacroTheme; label: string; short: string;
+  /** "pct" a decimal rate, "index" as published, "x" a multiple, "z" a z-score. */
+  unit: "pct" | "index" | "x" | "z";
+  source: string; how: string; licence: string | null; reading: string | null;
+  /** One value per month of MacroHistory.months; null where the series has none. */
+  values: (number | null)[];
+  now: MacroNow | null;
+}
+
+export interface MacroSignalSeries {
+  label: string | null; how: string | null; unit: string; licence: string | null;
+  /** The raw input the scorecard z-scores, and that z, per month. */
+  raw: (number | null)[]; z: (number | null)[];
+  now: MacroNow | null;
+}
+
+export interface MacroTable {
+  rho: (number | null)[][]; band: (number | null)[][];
+  n: (number | null)[][]; n_eff: (number | null)[][];
+}
+
+export interface MacroHistory {
+  start: string; end: string; months: string[];
+  themes: { id: MacroTheme; label: string; note: string }[];
+  variables: MacroVariable[];
+  views: { id: string; label: string; long: string; short: string | null;
+           value: MacroSignalSeries | null; carry: MacroSignalSeries | null }[];
+  comovement: {
+    rows: { view: string; signal: "value" | "carry" }[];
+    cols: string[];
+    change_months: number; min_overlap: number;
+    levels: MacroTable; changes: MacroTable;
+  };
+  missing: string[];
+  notes: string[];
+  licences?: DataLicence[];
+}
+
+export interface MacroPage {
+  run_id: string; created_at: string; data_as_of: string | null;
+  assumptions: Record<string, any>;
+  macro: RelativeValueRun["macro"];
+  views: { id: string; label: string; long: string; short: string | null; hedge: string | null;
+           score: number | null; stance: string;
+           value_z: number | null; carry_z: number | null;
+           trend_z: number | null; macro_z: number | null }[];
+  /** Null for a run stored before the macro history was added. */
+  history: MacroHistory | null;
+}
+
+// --- the landing pages -----------------------------------------------------
+
+export interface Overview {
+  as_of: string | null;
+  data: {
+    live_inputs: number; dead_inputs: number; behind: number;
+    level_series: number; macro_series: number;
+    last_run: { job: string; status: string; started_at: string; finished_at: string | null } | null;
+  };
+  agent: { runs: number; securities: number; passed: number; last: string | null } | null;
+  forecast: {
+    run_id: string; created_at: string; as_of: string; horizon: number;
+    cash: number; inflation: { value: number; source: string; as_of: string } | null;
+    classes: { key: string; label: string; etf: string | null; kind: string | null;
+               expected: number; vol: number | null; p5: number | null; p95: number | null }[];
+  } | null;
+  relative_value: {
+    run_id: string; created_at: string; data_as_of: string | null;
+    regime: RvRegime | null; growth_z: number | null; inflation_z: number | null;
+    vix: { level: number; z: number; pct: number; as_of: string } | null;
+    te_total: number | null;
+    views: { id: string; label: string; long: string; short: string | null;
+             score: number | null; stance: string; act: boolean;
+             value_z: number | null; carry_z: number | null }[];
+    macro: { id: string; label: string; short: string; theme: MacroTheme;
+             unit: MacroVariable["unit"]; now: MacroNow | null }[];
+    macro_variables: number;
+  } | null;
+}
+
 // --- endpoints -----------------------------------------------------------
 
 export const api = {
+  overview: () => get<Overview>("/api/meta/overview"),
   health: () => get<{ status: string; as_of: string; active_factors: number }>("/api/health"),
 
   blocks: () => get<Block[]>("/api/meta/blocks"),
@@ -1061,6 +1155,7 @@ export const api = {
     post<{ summary?: RvSummary; job_id?: string }>("/api/returns/relative/summary",
                                                    { run_id: runId, force }),
   rvSummaryGet: (jobId: string) => get<RvSummaryJob>(`/api/returns/relative/summary/${jobId}`),
+  rvMacro: () => get<MacroPage | null>("/api/returns/relative/macro"),
   agentCandidate: (runId: string, candidateId: string) =>
     get<AgentCandidateDetail>(`/api/agent/run/${runId}/candidate/${candidateId}`),
 

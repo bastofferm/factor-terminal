@@ -34,6 +34,7 @@ import pandas as pd
 
 from backend.core import relative_value as rv
 from backend.core import returns as rt
+from backend.pipeline import macro as macro_history
 from backend.pipeline import return_forecast as rf
 from backend.pipeline.dbsync import connect
 
@@ -54,6 +55,12 @@ LEVELS: dict[str, tuple[str, bool]] = {
     "ccc_oas": ("FRED:BAMLH0A3HYC", True), "bbb_oas": ("FRED:BAMLC0A4CBBB", True),
     "hy_ey": ("FRED:BAMLH0A0HYM2EY", True), "ig_ey": ("FRED:BAMLC0A0CMEY", True),
     "nfci": ("FRED:NFCI@release", False), "vix": ("FRED:VIXCLS", False),
+    # Read only for the macro history (backend/pipeline/macro.py), never scored.
+    "dgs2": ("FRED:DGS2", True), "dgs3mo": ("FRED:DGS3MO", True),
+    "stlfsi": ("FRED:STLFSI4", False),
+    "cpi": ("FRED:CPIAUCSL", False), "core_cpi": ("FRED:CPILFESL", False),
+    "cfnai": ("FRED:CFNAIMA3", False), "indpro": ("FRED:INDPRO", False),
+    "payems": ("FRED:PAYEMS", False), "unrate": ("FRED:UNRATE", True),
 }
 
 # Constant-maturity bond funds on the Treasury curve: where each sits.
@@ -523,8 +530,12 @@ def _detail(series: pd.Series | None, a: Assumptions) -> dict | None:
 
 
 def build_view(view: View, inp: Inputs, a: Assumptions, macro_z: dict[str, pd.Series],
-               month: pd.Timestamp) -> dict:
-    """Signals, score, history and the pair's volatility for one view."""
+               month: pd.Timestamp, keep: dict | None = None) -> dict:
+    """Signals, score, history and the pair's volatility for one view.
+
+    With `keep`, the view's value and carry inputs and their z's are also left in
+    keep[view.id] as series, for the macro history (backend/pipeline/macro.py),
+    which correlates exactly what was scored rather than rebuilding it."""
     long_x = excess_daily(inp, view.long, view.hedge_long)
     short_x = excess_daily(inp, view.short) if view.short else None
     pair, w = rv.vol_neutral_pair(long_x, short_x)
@@ -550,6 +561,18 @@ def build_view(view: View, inp: Inputs, a: Assumptions, macro_z: dict[str, pd.Se
             else:
                 carry_x, carry_how = c_long, how_long
     carry_z = rv.expanding_z(carry_x, a.min_history_months, a.z_clip) if carry_x is not None else None
+    if keep is not None:
+        upto = lambda s: s[s.index <= month]
+        keep[view.id] = {
+            "value": None if value_x is None else {
+                "label": value_meta.get("label"), "how": value_meta.get("how"),
+                "unit": value_meta.get("unit", "pct"), "licence": value_meta.get("licence"),
+                "raw": upto(value_x), "z": upto(value_z)},
+            "carry": None if carry_x is None else {
+                "label": "carry over cash" if not view.short else "carry, long less short",
+                "how": carry_how, "unit": "pct", "licence": None,
+                "raw": upto(carry_x), "z": upto(carry_z)},
+        }
 
     macro = rv.macro_signal(macro_z["growth"], macro_z["inflation"], view.s_growth, view.s_inflation,
                             a.z_clip)
@@ -838,7 +861,8 @@ def run(assumptions: Assumptions | dict | None = None,
     macro, macro_z = macro_state(inp, a)
 
     say("Scoring the views")
-    views = [build_view(v, inp, a, macro_z, month) for v in VIEWS]
+    kept: dict[str, dict] = {}
+    views = [build_view(v, inp, a, macro_z, month, kept) for v in VIEWS]
 
     legs = leg_expectations(inp, a)
     cash = inp.forecast["cash"]["total"] if inp.forecast else None
@@ -891,6 +915,17 @@ def run(assumptions: Assumptions | dict | None = None,
         "licences": [l for l in inp.licences if l["source"] in used_sources],
     }
     result["caveats"] = caveats(inp, result, today)
+
+    # The Macro page's history: the economy beside each view's value and carry,
+    # from this run's inputs and month. Large next to the rest of the run, so the
+    # API leaves it out of everything but GET /macro.
+    say("Macro history")
+    result["macro_history"] = macro_history.history(
+        macro_history.variables(inp.levels, inp.shiller, inp.ret.get("SPY"), macro_z),
+        [macro_history.ViewSeries(v.id, v.label, v.long, v.short, **kept.get(v.id, {})) for v in VIEWS],
+        month)
+    if any(v["licence"] == "shiller" for v in result["macro_history"]["variables"]):
+        result["macro_history"]["licences"] = [l for l in inp.licences if l["source"] == "shiller"]
     result = _clean(result)
     if persist:
         run_id = uuid.uuid4().hex[:12]

@@ -223,6 +223,115 @@ async def data_health() -> dict:
     }
 
 
+def _jsonb(x):
+    return json.loads(x) if isinstance(x, str) else x
+
+
+# The macro reads the landing pages quote, in this order: one per theme of the
+# Macro page, the ones a reader would ask about first.
+OVERVIEW_MACRO = ("cpi_yoy", "cfnai", "nfci", "ust_10y", "curve_10y3m", "cape", "vix")
+
+
+@router.get("/overview")
+async def overview() -> dict:
+    """What the three landing pages quote about each section, in one light read.
+
+    Every figure here is on another page, and each part is cut down in SQL to the
+    few fields the landing pages show: the stored runs are hundreds of kilobytes,
+    and none of that belongs on a front door. A part is null before its section
+    has produced anything.
+    """
+    as_of = await db.fetchval("SELECT max(date) FROM fact_input_return")
+    data = await db.fetchrow(
+        """
+        SELECT count(*) FILTER (WHERE role IN ('factor_input', 'both') AND is_live) AS live_inputs,
+               count(*) FILTER (WHERE role IN ('factor_input', 'both') AND NOT is_live) AS dead_inputs,
+               count(*) FILTER (WHERE role IN ('factor_input', 'both') AND is_live
+                                  AND $1::date - last_obs > 3) AS behind,
+               (SELECT count(*) FROM ref_level_series WHERE is_active) AS level_series,
+               (SELECT count(*) FROM ref_level_series WHERE is_active AND category = 'macro')
+                   AS macro_series
+        FROM ref_instrument
+        """, as_of)
+    last_run = await db.fetchrow(
+        "SELECT job, status, started_at, finished_at FROM etl_run ORDER BY started_at DESC LIMIT 1")
+
+    agent = await db.fetchrow(
+        """
+        SELECT count(*) FILTER (WHERE status = 'succeeded') AS runs,
+               count(DISTINCT instrument_id) FILTER (WHERE status = 'succeeded') AS securities,
+               count(*) FILTER (WHERE verdict LIKE 'PASS%') AS passed,
+               max(started_at) AS last
+        FROM agent_run
+        """)
+
+    fc = await db.fetchrow(
+        """
+        SELECT run_id, created_at, result->>'as_of' AS as_of, result->'horizon' AS horizon,
+               result->'cash'->'total' AS cash, result->'meta'->'inflation' AS inflation,
+               result->'classes' AS classes,
+               (SELECT jsonb_agg(jsonb_build_object('key', b->'key', 'total', b->'total',
+                                                    'band', b->'band', 'vol', b->'vol'))
+                FROM jsonb_array_elements(result->'blocks') b) AS blocks
+        FROM return_forecast_run ORDER BY created_at DESC LIMIT 1
+        """)
+    forecast = None
+    if fc:
+        label = {c["key"]: c for c in _jsonb(fc["classes"]) or []}
+        forecast = {
+            "run_id": fc["run_id"], "created_at": fc["created_at"].isoformat(), "as_of": fc["as_of"],
+            "horizon": _jsonb(fc["horizon"]), "cash": _jsonb(fc["cash"]),
+            "inflation": _jsonb(fc["inflation"]),
+            "classes": [{"key": b["key"], "label": label.get(b["key"], {}).get("label", b["key"]),
+                         "etf": label.get(b["key"], {}).get("etf"),
+                         "kind": label.get(b["key"], {}).get("kind"),
+                         "expected": b["total"], "vol": b.get("vol"),
+                         "p5": (b.get("band") or {}).get("p5"),
+                         "p95": (b.get("band") or {}).get("p95")}
+                        for b in _jsonb(fc["blocks"]) or []],
+        }
+
+    rv = await db.fetchrow(
+        """
+        SELECT run_id, created_at, data_as_of, result->'macro' AS macro,
+               result->'sizing'->'te_total' AS te_total,
+               (SELECT jsonb_agg(jsonb_build_object(
+                    'id', v->'id', 'label', v->'label', 'long', v->'long', 'short', v->'short',
+                    'score', v->'score', 'stance', v->'stance', 'act', v->'act',
+                    'value_z', v->'signals'->'value'->'z', 'carry_z', v->'signals'->'carry'->'z'))
+                FROM jsonb_array_elements(result->'views') v) AS views,
+               (SELECT jsonb_agg(jsonb_build_object(
+                    'id', m->'id', 'label', m->'label', 'short', m->'short', 'theme', m->'theme',
+                    'unit', m->'unit', 'now', m->'now'))
+                FROM jsonb_array_elements(result->'macro_history'->'variables') m) AS macro_now
+        FROM relative_value_run ORDER BY created_at DESC LIMIT 1
+        """)
+    relative = None
+    if rv:
+        macro = _jsonb(rv["macro"]) or {}
+        now = {m["id"]: m for m in (_jsonb(rv["macro_now"]) or [])}
+        relative = {
+            "run_id": rv["run_id"], "created_at": rv["created_at"].isoformat(),
+            "data_as_of": rv["data_as_of"].isoformat() if rv["data_as_of"] else None,
+            "regime": macro.get("regime") if isinstance(macro.get("regime"), dict) else None,
+            "growth_z": (macro.get("growth") or {}).get("z"),
+            "inflation_z": (macro.get("inflation") or {}).get("z"),
+            "vix": macro.get("vix"),
+            "te_total": _jsonb(rv["te_total"]),
+            "views": _jsonb(rv["views"]) or [],
+            "macro": [now[k] for k in OVERVIEW_MACRO if k in now],
+            "macro_variables": len(now),
+        }
+
+    return {
+        "as_of": as_of,
+        "data": {**(data or {}), "last_run": last_run},
+        "agent": agent,
+        "forecast": forecast,
+        "relative_value": relative,
+    }
+
+
 @router.get("/securities")
 async def securities(q: str = "", types: str = "equity,etf",
                      limit: int = 40) -> dict:

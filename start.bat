@@ -121,6 +121,8 @@ set "SQL_SRC="
 set "RV_SRC="
 set "RV_CORE="
 set "RV_PIPE="
+set "RV_MCORE="
+set "RV_MPIPE="
 where git >nul 2>&1
 if not errorlevel 1 (
     for /f "usebackq delims=" %%h in (`git rev-parse HEAD:backend 2^>nul`) do set "API_SRC=%%h"
@@ -128,15 +130,17 @@ if not errorlevel 1 (
     for /f "usebackq delims=" %%h in (`git rev-parse HEAD:frontend/package-lock.json 2^>nul`) do set "DEPS_SRC=%%h"
     for /f "usebackq delims=" %%h in (`git rev-parse HEAD:requirements.txt 2^>nul`) do set "REQ_SRC=%%h"
     for /f "usebackq delims=" %%h in (`git rev-parse HEAD:sql 2^>nul`) do set "SQL_SRC=%%h"
-    rem The two files that decide what a relative-value run contains: the
-    rem arithmetic and the views. Not the whole backend, or every API change
-    rem would re-score.
+    rem The files that decide what a relative-value run contains: the
+    rem arithmetic, the views, and the macro history stored with them for the
+    rem Macro page. Not the whole backend, or every API change would re-score.
     for /f "usebackq delims=" %%h in (`git rev-parse HEAD:backend/core/relative_value.py 2^>nul`) do set "RV_CORE=%%h"
     for /f "usebackq delims=" %%h in (`git rev-parse HEAD:backend/pipeline/relative_value.py 2^>nul`) do set "RV_PIPE=%%h"
+    for /f "usebackq delims=" %%h in (`git rev-parse HEAD:backend/core/macro.py 2^>nul`) do set "RV_MCORE=%%h"
+    for /f "usebackq delims=" %%h in (`git rev-parse HEAD:backend/pipeline/macro.py 2^>nul`) do set "RV_MPIPE=%%h"
     rem Which series exist and how each is transformed.
     for /f "usebackq delims=" %%h in (`git rev-parse HEAD:backend/pipeline/seed.py 2^>nul`) do set "SEED_SRC=%%h"
 )
-if defined RV_CORE if defined RV_PIPE set "RV_SRC=!RV_CORE!-!RV_PIPE!"
+if defined RV_CORE if defined RV_PIPE set "RV_SRC=!RV_CORE!-!RV_PIPE!-!RV_MCORE!-!RV_MPIPE!"
 
 rem --- python packages and the schema ---------------------------------------
 rem
