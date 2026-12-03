@@ -53,6 +53,12 @@ def monthly(x: pd.Series | None) -> pd.Series:
     """
     if x is None:
         return pd.Series(dtype=float)
+    if isinstance(x, pd.Series) and isinstance(x.index, pd.DatetimeIndex) and x.index.freqstr == "ME":
+        # Already on a regular month-end index (what window() returns): the
+        # resample would change nothing, and the history makes a few thousand
+        # of these calls when it correlates.
+        s = x.astype(float)
+        return s.where(np.isfinite(s))
     s = pd.Series(x, dtype=float).dropna()
     s = s[np.isfinite(s)]
     if s.empty:
@@ -169,11 +175,7 @@ def snapshot(x: pd.Series | None) -> dict | None:
 
 def ar1(x: pd.Series) -> float:
     """Lag-one autocorrelation of a regular monthly series; pairs with a gap drop out."""
-    s = pd.Series(x, dtype=float)
-    if s.dropna().size < 3:
-        return float("nan")
-    r = s.corr(s.shift(1))
-    return float(r) if np.isfinite(r) else float("nan")
+    return float(acf(x, 1)[0])
 
 
 def effective_n(n: int, r1: float, r2: float) -> float:
@@ -188,12 +190,22 @@ def effective_n(n: int, r1: float, r2: float) -> float:
 
 def acf(x: pd.Series, lags: int) -> np.ndarray:
     """Autocorrelations at lags 1..lags of a regular monthly series; pairs with a
-    gap drop out. NaN where a lag has too few pairs."""
-    s = pd.Series(x, dtype=float)
+    gap drop out. NaN where a lag has too few pairs.
+
+    Each lag is the Pearson correlation of the pairs it has, as pandas'
+    s.corr(s.shift(k)) computes it, in numpy: a run correlates a few thousand
+    pairs of series, and a pandas call per lag tripled its time."""
+    v = np.asarray(pd.Series(x, dtype=float), dtype=float)
     out = np.full(lags, np.nan)
-    for k in range(1, lags + 1):
-        r = s.corr(s.shift(k))
-        out[k - 1] = r if np.isfinite(r) else np.nan
+    for k in range(1, min(lags, v.size - 1) + 1):
+        a, b = v[k:], v[:-k]
+        ok = np.isfinite(a) & np.isfinite(b)
+        if ok.sum() < 3:
+            continue
+        a, b = a[ok] - a[ok].mean(), b[ok] - b[ok].mean()
+        d = np.sqrt((a * a).sum() * (b * b).sum())
+        if d > 0:
+            out[k - 1] = (a * b).sum() / d
     return out
 
 

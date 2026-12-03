@@ -56,11 +56,7 @@ LEVELS: dict[str, tuple[str, bool]] = {
     "hy_ey": ("FRED:BAMLH0A0HYM2EY", True), "ig_ey": ("FRED:BAMLC0A0CMEY", True),
     "nfci": ("FRED:NFCI@release", False), "vix": ("FRED:VIXCLS", False),
     # Read only for the macro history (backend/pipeline/macro.py), never scored.
-    "dgs2": ("FRED:DGS2", True), "dgs3mo": ("FRED:DGS3MO", True),
-    "stlfsi": ("FRED:STLFSI4", False),
-    "cpi": ("FRED:CPIAUCSL", False), "core_cpi": ("FRED:CPILFESL", False),
-    "cfnai": ("FRED:CFNAIMA3", False), "indpro": ("FRED:INDPRO", False),
-    "payems": ("FRED:PAYEMS", False), "unrate": ("FRED:UNRATE", True),
+    **macro_history.SERIES,
 }
 
 # Constant-maturity bond funds on the Treasury curve: where each sits.
@@ -249,7 +245,9 @@ def load_inputs(cur) -> Inputs:
         ret[t] = px["ret"].dropna()
         income[t] = rt.income_yield(px["close"], px["adj"])
     levels = {k: _level_history(cur, sid, pct) for k, (sid, pct) in LEVELS.items()}
-    cape = {c: rf._cape(cur, c, "barclays") for c in ("USA", "Europe", "Japan")}
+    # The six EM markets are read for the macro history's EM valuation only.
+    cape = {c: rf._cape(cur, c, "barclays")
+            for c in ("USA", "Europe", "Japan", *macro_history.EM_CAPE)}
     return Inputs(ret, income, levels, _curve_history(cur, rf.US_CURVE), cape, rf._shiller(cur),
                   _latest_forecast(cur), rf._licences(cur))
 
@@ -921,11 +919,12 @@ def run(assumptions: Assumptions | dict | None = None,
     # API leaves it out of everything but GET /macro.
     say("Macro history")
     result["macro_history"] = macro_history.history(
-        macro_history.variables(inp.levels, inp.shiller, inp.ret.get("SPY"), macro_z),
+        macro_history.variables(inp.levels, inp.shiller, inp.ret, macro_z, inp.income, inp.cape),
         [macro_history.ViewSeries(v.id, v.label, v.long, v.short, **kept.get(v.id, {})) for v in VIEWS],
         month)
-    if any(v["licence"] == "shiller" for v in result["macro_history"]["variables"]):
-        result["macro_history"]["licences"] = [l for l in inp.licences if l["source"] == "shiller"]
+    used = {v["licence"] for v in result["macro_history"]["variables"] if v["licence"]}
+    if used:
+        result["macro_history"]["licences"] = [l for l in inp.licences if l["source"] in used]
     result = _clean(result)
     if persist:
         run_id = uuid.uuid4().hex[:12]

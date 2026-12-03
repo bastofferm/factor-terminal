@@ -143,7 +143,7 @@ STARTERS: dict[str, list[str]] = {
     ],
     "/returns/macro": [
         "Which macro variables has this view's value moved with most clearly?",
+        "How do inflation and growth compare across the US, the euro area and Japan?",
         "Why are so many level correlations faded while the changes are not?",
-        "Where do inflation and growth stand against their history since 2000?",
     ],
 }

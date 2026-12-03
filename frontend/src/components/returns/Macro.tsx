@@ -22,7 +22,8 @@ import { InfoTip } from "@/components/InfoTip";
 import { Toggle } from "@/components/returns/shared";
 import { fz, ordinal } from "@/components/returns/RelativeValue";
 import {
-  MacroHistory, MacroPage, MacroSignalSeries, MacroTheme, MacroVariable, RvRegime,
+  MacroHistory, MacroPage, MacroRegion, MacroRegionTable, MacroSignalSeries, MacroTheme, MacroVariable,
+  RvRegime,
 } from "@/lib/api";
 import { EPISODES, episodeLayout } from "@/lib/episodes";
 import { MACRO_METRICS as MM } from "@/lib/macroMetrics";
@@ -42,6 +43,40 @@ const CARRY_COLOUR = "#6B86A8";
 
 export type Mode = "changes" | "levels";
 export type SignalKey = "value" | "carry";
+
+// ---------------------------------------------------------------------------
+// regions
+// ---------------------------------------------------------------------------
+
+/** A run stored before the regions has US variables only, one table, and its
+ *  missing series as plain labels; these read either shape. */
+export function regionOf(v: Pick<MacroVariable, "region">): MacroRegion {
+  return v.region ?? "us";
+}
+
+export function regionsOf(h: MacroHistory): { id: MacroRegion; label: string; note: string }[] {
+  return h.regions?.length ? h.regions : [{ id: "us", label: "United States", note: "" }];
+}
+
+export function regionTable(h: MacroHistory, region: MacroRegion): MacroRegionTable {
+  const cm = h.comovement;
+  if (cm.regions) return cm.regions[region] ?? emptyTable(cm.rows.length);
+  if (region === "us" && cm.cols && cm.levels && cm.changes) {
+    return { cols: cm.cols, levels: cm.levels, changes: cm.changes };
+  }
+  return emptyTable(cm.rows.length);
+}
+
+function emptyTable(rows: number): MacroRegionTable {
+  const t = { rho: Array.from({ length: rows }, () => []), band: Array.from({ length: rows }, () => []),
+              n: Array.from({ length: rows }, () => []), n_eff: Array.from({ length: rows }, () => []) };
+  return { cols: [], levels: t, changes: t };
+}
+
+export function missingIn(h: MacroHistory, region: MacroRegion): string[] {
+  return h.missing.map((m) => (typeof m === "string" ? { region: "us" as MacroRegion, label: m } : m))
+    .filter((m) => m.region === region).map((m) => m.label);
+}
 
 // ---------------------------------------------------------------------------
 // formatting
@@ -221,41 +256,51 @@ function VariableTile({
  * variable back to its theme by colour alone.
  */
 export function MacroDashboard({
-  history, selected, onSelect,
+  history, region, selected, onSelect,
 }: {
   history: MacroHistory;
+  region: MacroRegion;
   selected: string | null;
   onSelect: (id: string) => void;
 }) {
+  const reg = regionsOf(history).find((r) => r.id === region);
+  const missing = missingIn(history, region);
   return (
-    <Panel title={`The macro since ${history.start.slice(0, 4)}`}
-           caption={<>Month-end readings, {monthLabel(history.start)} to {monthLabel(history.end)}. The dot
-             under each line is where today sits among the months shown; the shaded bands are the market
-             episodes drawn on every chart in the terminal (editorial dates, not model output). Rest the
-             pointer on a line to read a month; click a tile to set it against the views below.</>}>
+    <Panel title={`${reg?.label ?? "The macro"} since ${history.start.slice(0, 4)}`}
+           caption={<>Month-end readings, {monthLabel(history.start)} to {monthLabel(history.end)}
+             {reg?.note ? <>; sources: {reg.note}</> : null}. Each tile&apos;s date is its own last reading.
+             The dot under each line is where today sits among the months shown; the shaded bands are the
+             market episodes drawn on every chart in the terminal (editorial dates, not model output). Rest
+             the pointer on a line to read a month; click a tile to set it against the views below.</>}>
       <div className="space-y-2.5">
         {history.themes.map((t) => {
-          const vars = history.variables.filter((v) => v.theme === t.id);
-          if (!vars.length) return null;
+          const vars = history.variables.filter((v) => v.theme === t.id && regionOf(v) === region);
+          const gap = history.gaps?.find((g) => g.region === region && g.theme === t.id);
+          if (!vars.length && !gap) return null;
           return (
             <div key={t.id} className="grid grid-cols-[minmax(0,1fr)] gap-2 lg:grid-cols-[150px_minmax(0,1fr)]">
               <div className="border-l-[3px] pl-2" style={{ borderColor: THEME_COLOUR[t.id] }}>
                 <div className="text-[12px] font-semibold text-navy">{t.label}</div>
                 <div className="text-[10.5px] leading-snug text-muted">{t.note}</div>
               </div>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
-                {vars.map((v) => (
-                  <VariableTile key={v.id} v={v} months={history.months} selected={selected === v.id}
-                                onSelect={() => onSelect(v.id)} />
-                ))}
-              </div>
+              {vars.length ? (
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+                  {vars.map((v) => (
+                    <VariableTile key={v.id} v={v} months={history.months} selected={selected === v.id}
+                                  onSelect={() => onSelect(v.id)} />
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded border border-dashed border-line bg-white/60 px-3 py-2.5 text-[11px]
+                                leading-snug text-muted">{gap!.note}</div>
+              )}
             </div>
           );
         })}
       </div>
-      {history.missing.length > 0 && (
+      {missing.length > 0 && (
         <p className="mt-2 text-[10.5px] text-muted">Not in the database yet, so not shown:{" "}
-          {history.missing.join(", ")}. The next data refresh fetches them.</p>
+          {missing.join(", ")}. The next data refresh fetches them.</p>
       )}
     </Panel>
   );
@@ -376,18 +421,20 @@ export interface Pick_ { view: string; signal: SignalKey; variable: string }
  * "this signal, where it stands, and what it has moved with".
  */
 export function ComovementTable({
-  page, history, mode, pick, onPick,
+  page, history, region, mode, pick, onPick,
 }: {
   page: MacroPage;
   history: MacroHistory;
+  region: MacroRegion;
   mode: Mode;
   pick: Pick_;
   onPick: (p: Pick_) => void;
 }) {
   const cm = history.comovement;
-  const table = cm[mode];
+  const rt = regionTable(history, region);
+  const table = rt[mode];
   const byId = Object.fromEntries(history.variables.map((v) => [v.id, v]));
-  const cols = cm.cols.map((id) => byId[id]).filter(Boolean);
+  const cols = rt.cols.map((id) => byId[id]).filter(Boolean);
   const groups = history.themes.map((t) => ({ t, n: cols.filter((c) => c.theme === t.id).length }))
     .filter((g) => g.n > 0);
   const views = Object.fromEntries(page.views.map((v) => [v.id, v]));
@@ -441,7 +488,7 @@ export function ComovementTable({
                 </td>
                 <td className="cell text-right" style={ZERO_Z_BG(z)}>{fz(z)}</td>
                 {cols.map((c) => {
-                  const jj = cm.cols.indexOf(c.id);
+                  const jj = rt.cols.indexOf(c.id);
                   const rho = table.rho[i][jj];
                   const band = table.band[i][jj];
                   const same = rho !== null && Math.abs(rho) >= 0.995;
@@ -470,14 +517,16 @@ export function ComovementTable({
   );
 }
 
-/** The variables a signal has moved with most clearly, largest first. */
-export function strongest(history: MacroHistory, mode: Mode, view: string, signal: SignalKey, k = 5) {
+/** The variables of a region a signal has moved with most clearly, largest first. */
+export function strongest(history: MacroHistory, region: MacroRegion, mode: Mode, view: string,
+                          signal: SignalKey, k = 5) {
   const cm = history.comovement;
+  const rt = regionTable(history, region);
   const i = cm.rows.findIndex((r) => r.view === view && r.signal === signal);
   if (i < 0) return [];
   const byId = Object.fromEntries(history.variables.map((v) => [v.id, v]));
-  return cm.cols
-    .map((id, j) => ({ v: byId[id], rho: cm[mode].rho[i][j], band: cm[mode].band[i][j] }))
+  return rt.cols
+    .map((id, j) => ({ v: byId[id], rho: rt[mode].rho[i][j], band: rt[mode].band[i][j] }))
     .filter((c) => c.v && c.rho !== null && c.band !== null && Math.abs(c.rho) > c.band
       && Math.abs(c.rho) < 0.995)
     .sort((a, b) => Math.abs(b.rho!) - Math.abs(a.rho!))

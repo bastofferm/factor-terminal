@@ -952,6 +952,7 @@ export interface RvDefaults {
 // --- macro (Return Forecasts > Macro) --------------------------------------
 
 export type MacroTheme = "inflation" | "growth" | "conditions" | "rates" | "equity";
+export type MacroRegion = "us" | "eu" | "jp" | "em";
 
 /** Where a monthly series stands against the span the page shows. Changes are
  *  in the series' own units (a decimal for a rate). */
@@ -963,6 +964,8 @@ export interface MacroNow {
 
 export interface MacroVariable {
   id: string; theme: MacroTheme; label: string; short: string;
+  /** Absent on runs stored before the regions: those are all US. */
+  region?: MacroRegion;
   /** "pct" a decimal rate, "index" as published, "x" a multiple, "z" a z-score. */
   unit: "pct" | "index" | "x" | "z";
   source: string; how: string; licence: string | null; reading: string | null;
@@ -983,19 +986,30 @@ export interface MacroTable {
   n: (number | null)[][]; n_eff: (number | null)[][];
 }
 
+/** One region's correlation table: every view's value and carry (rows) against
+ *  the region's variables (cols). */
+export interface MacroRegionTable { cols: string[]; levels: MacroTable; changes: MacroTable }
+
 export interface MacroHistory {
   start: string; end: string; months: string[];
+  /** Absent on runs stored before the regions. */
+  regions?: { id: MacroRegion; label: string; note: string }[];
   themes: { id: MacroTheme; label: string; note: string }[];
   variables: MacroVariable[];
   views: { id: string; label: string; long: string; short: string | null;
            value: MacroSignalSeries | null; carry: MacroSignalSeries | null }[];
   comovement: {
     rows: { view: string; signal: "value" | "carry" }[];
-    cols: string[];
     change_months: number; min_overlap: number;
-    levels: MacroTable; changes: MacroTable;
+    /** One table per region; runs stored before the regions carry a single US
+     *  table in cols/levels/changes instead. */
+    regions?: Record<MacroRegion, MacroRegionTable>;
+    cols?: string[]; levels?: MacroTable; changes?: MacroTable;
   };
-  missing: string[];
+  /** Plain labels on runs stored before the regions. */
+  missing: ({ region: MacroRegion; label: string } | string)[];
+  /** Themes a region has no current series for, and why. */
+  gaps?: { region: MacroRegion; theme: MacroTheme; note: string }[];
   notes: string[];
   licences?: DataLicence[];
 }

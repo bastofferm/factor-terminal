@@ -496,24 +496,27 @@ The page names what the database cannot supply:
 
 ### Macro
 
-**Macro** (`/returns/macro`) shows the economy the views were scored in: 24
-monthly series since 2000 in five themes.
+**Macro** (`/returns/macro`) shows the economy the views were scored in, monthly
+since 2000, for four regions - the United States, the euro area, Japan and
+emerging markets (`#eu`, `#jp`, `#em` open one directly) - each in five themes.
 
-- **Inflation**: CPI and core CPI year on year, the 10-year breakeven, and the
-  scorecard's inflation momentum.
-- **Growth**: the Chicago Fed activity index, industrial production and payrolls
-  year on year, unemployment, and the scorecard's growth proxy.
-- **Financial conditions**: the NFCI, the St. Louis Fed stress index, the VIX and
-  the high-yield OAS.
-- **Interest rates**: fed funds, the 2- and 10-year yields, the 10-year real
-  yield, the 10y-3m curve and the ACM term premium.
-- **Equity market**: the S&P 500's twelve-month return, drawdown and realised
-  volatility, Shiller's CAPE and earnings growth.
+| | United States | Euro area | Japan | Emerging markets |
+|---|---|---|---|---|
+| **Inflation** | CPI, core CPI, 10y breakeven, scorecard momentum | HICP, core HICP | CPI, CPI ex fresh food and energy, corporate goods prices | none current |
+| **Growth** | CFNAI, industrial production, payrolls, unemployment, scorecard proxy | real GDP, unemployment | industrial production, unemployment, coincident index, consumer confidence | real GDP, exports |
+| **Financial conditions** | NFCI, St. Louis Fed stress, VIX, HY OAS | ECB CISS, EUR/USD | stress index, USD/JPY | dollar vs EM currencies, EM dollar-bond return |
+| **Interest rates** | fed funds, 2y, 10y, 10y real, 10y-3m, ACM term premium | ECB deposit rate, AAA 2y and 10y, curve | call rate, JGB 2y and 10y, curve | EM dollar-bond yield |
+| **Equity market** | S&P 500 return, drawdown, volatility; Shiller CAPE, earnings | VGK; Barclays CAPE | EWJ; Barclays CAPE | EEM; distribution yield; CAPE median of six EMs |
+
+No current source has EM consumer prices: FRED's OECD and China CPI feeds stopped
+in 2024-25 and the warehouse has none. The page says so instead of substituting;
+the BIS publishes monthly CPI for the major EMs and could be added as a feed.
 
 Beside them are the path of the scorecard's growth and inflation momentum, and a
-table of every view's value and carry input against every variable: one
-correlation per cell, in twelve-month changes or in levels. A cell opens into both
-series on one time axis and as a scatter.
+table of every view's value and carry input against every variable of the region
+shown: one correlation per cell, in twelve-month changes or in levels. Every view
+is set against every region, so the Europe and Japan pairs can be read against
+either side. A cell opens into both series on one time axis and as a scatter.
 
 A correlation is tinted only where it clears ±2/√n_eff, where n_eff discounts the
 months for how slowly both series move. It is the smaller of the AR(1) and
@@ -526,10 +529,15 @@ The history is built and stored with each relative-value run
 scorecard. Only `GET /api/returns/relative/macro` serves it; the other endpoints
 leave it out.
 
-The six macro releases (`seed.MACRO_LEVELS`: CPI, core CPI, CFNAI, industrial
-production, payrolls, unemployment) are FRED's revised figures, dated by the month
-they describe rather than by publication. That is fine for reading history, and
-nothing in the scores reads them.
+The macro releases (`seed.MACRO_LEVELS`) are their sources' revised figures, dated
+by the period they describe rather than by publication. That is fine for reading
+history, and nothing in the scores reads them. The FRED ones are fetched by the
+FRED ingest. The ECB, Statistics Bureau, Cabinet Office and BOJ series are copied
+from the AI_Analyst warehouse by the sync, so they are only as current as the
+warehouse (Japanese CPI ran to April 2026 when this was written). `sync
+--seed-only`, which `start.bat` runs when `seed.py` changes, now also copies the
+warehouse's level series, so a newly named one is not empty until the next
+refresh.
 
 ---
 

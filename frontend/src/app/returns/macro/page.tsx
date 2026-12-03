@@ -26,20 +26,23 @@ import { LicenceNotes, Toggle } from "@/components/returns/shared";
 import { fz, regimeOf } from "@/components/returns/RelativeValue";
 import {
   ComovementTable, ComoveScatter, MacroDashboard, Mode, Pick_, RegimePath, SignalAgainstMacro,
-  THEME_COLOUR, fmtChange, fmtLevel, monthLabel, strongest,
+  THEME_COLOUR, fmtChange, fmtLevel, monthLabel, regionOf, regionTable, regionsOf, strongest,
 } from "@/components/returns/Macro";
-import { MacroHistory, MacroPage, MacroTheme, RvJob, api } from "@/lib/api";
+import { MacroHistory, MacroPage, MacroRegion, MacroVariable, RvJob, api } from "@/lib/api";
 import { MACRO_METRICS as MM } from "@/lib/macroMetrics";
 import { usePublishSnapshot } from "@/lib/chat-context";
 
-/** The headline per theme, and the two readings quoted under it. */
-const HEADLINES: readonly (readonly [MacroTheme, string, string, string])[] = [
-  ["inflation", "cpi_yoy", "core_cpi_yoy", "breakeven_10y"],
-  ["growth", "cfnai", "payrolls_yoy", "unrate"],
-  ["conditions", "nfci", "vix", "hy_oas"],
-  ["rates", "ust_10y", "fed_funds", "curve_10y3m"],
-  ["equity", "cape", "spx_12m", "spx_drawdown"],
-];
+const REGION_IDS: readonly MacroRegion[] = ["us", "eu", "jp", "em"];
+
+/** The headline of a theme is its first variable in the region; the two after
+ *  it are quoted under it. */
+function headlines(history: MacroHistory, region: MacroRegion) {
+  return history.themes.map((t) => {
+    const vars = history.variables.filter((v) => v.theme === t.id && regionOf(v) === region);
+    const gap = history.gaps?.find((g) => g.region === region && g.theme === t.id);
+    return { theme: t, head: vars[0] as MacroVariable | undefined, subs: vars.slice(1, 3), gap };
+  });
+}
 
 export default function MacroPageView() {
   const [page, setPage] = useState<MacroPage | null>(null);
@@ -50,6 +53,24 @@ export default function MacroPageView() {
   const [mode, setMode] = useState<Mode>("changes");
   const [scale, setScale] = useState<"raw" | "z">("raw");
   const [pick, setPick] = useState<Pick_ | null>(null);
+  const [region, setRegion] = useState<MacroRegion>("us");
+
+  // The region is in the hash (#eu, #jp, #em), so a link can open on it. A
+  // change of hash alone does not remount the page, so it is listened for too.
+  useEffect(() => {
+    const read = () => {
+      const h = window.location.hash.slice(1) as MacroRegion;
+      setRegion(REGION_IDS.includes(h) ? h : "us");
+    };
+    read();
+    window.addEventListener("hashchange", read);
+    return () => window.removeEventListener("hashchange", read);
+  }, []);
+  const chooseRegion = (r: MacroRegion) => {
+    setRegion(r);
+    window.history.replaceState(null, "", r === "us" ? " " : `#${r}`);
+    requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));
+  };
 
   const load = () =>
     api.rvMacro()
@@ -60,15 +81,19 @@ export default function MacroPageView() {
 
   const history = page?.history ?? null;
 
-  // Open on the first view's value against whatever it has moved with most
-  // clearly; CPI if nothing clears its band.
+  // Open on the first view's value against whatever in the region it has moved
+  // with most clearly, the region's first variable if nothing clears its band.
+  // Switching region keeps the view and signal and picks again among the new
+  // region's variables.
   useEffect(() => {
-    if (!history || pick) return;
-    const first = history.comovement.rows[0];
-    if (!first) return;
-    const top = strongest(history, "changes", first.view, first.signal, 1)[0];
-    setPick({ view: first.view, signal: first.signal, variable: top?.v.id ?? history.variables[0].id });
-  }, [history, pick]);
+    if (!history) return;
+    const inRegion = history.variables.filter((v) => regionOf(v) === region);
+    if (pick && inRegion.some((v) => v.id === pick.variable)) return;
+    const row = pick ?? history.comovement.rows[0];
+    if (!row || !inRegion.length) return;
+    const top = strongest(history, region, "changes", row.view, row.signal, 1)[0];
+    setPick({ view: row.view, signal: row.signal, variable: top?.v.id ?? inRegion[0].id });
+  }, [history, pick, region]);
 
   // Re-run with the stored run's assumptions, so a reader who changed the
   // weights on the scorecard does not find them reset by visiting this page.
@@ -108,17 +133,25 @@ export default function MacroPageView() {
   const regime = page ? regimeOf(page.macro) : null;
   const pickedView = history && pick ? history.views.find((v) => v.id === pick.view) : undefined;
   const pickedVar = pick ? byId[pick.variable] : undefined;
-  const top = history && pick ? strongest(history, mode, pick.view, pick.signal, 6) : [];
+  const top = history && pick ? strongest(history, region, mode, pick.view, pick.signal, 6) : [];
+  const regions = history ? regionsOf(history) : [];
+  const regionLabel = regions.find((r) => r.id === region)?.label ?? "United States";
 
   usePublishSnapshot(page && history ? {
-    page_is: "Return Forecasts > Macro: macro variables since 2000 beside the scorecard views' value and carry",
+    page_is: "Return Forecasts > Macro: macro variables since 2000 by region (US, euro area, Japan, "
+      + "emerging markets) beside the scorecard views' value and carry",
     run_id: page.run_id, data_as_of: page.data_as_of,
+    region_shown: regionLabel,
     regime: regime?.label ?? null,
     growth_momentum_z: page.macro.growth.z, inflation_momentum_z: page.macro.inflation.z,
-    variables: history.variables.map((v) => ({
-      id: v.id, label: v.label, theme: v.theme, unit: v.unit, now: v.now?.value ?? null,
-      as_of: v.now?.as_of ?? null, change_12m: v.now?.chg_12m ?? null,
+    // Every region's latest readings, so a question about another region than
+    // the one on screen can still be answered; licensed Barclays levels are left
+    // out, as in the relative-value summary.
+    variables: history.variables.filter((v) => v.licence !== "barclays").map((v) => ({
+      region: regionOf(v), id: v.id, label: v.label, theme: v.theme, unit: v.unit,
+      now: v.now?.value ?? null, as_of: v.now?.as_of ?? null, change_12m: v.now?.chg_12m ?? null,
       percentile_since_start: v.now?.pct ?? null })),
+    gaps: history.gaps ?? [],
     views: page.views.map((v) => ({ id: v.id, label: v.label, score: v.score, stance: v.stance,
                                     value_z: v.value_z, carry_z: v.carry_z })),
     correlation_mode: mode === "changes" ? `${history.comovement.change_months}-month changes` : "levels",
@@ -168,23 +201,35 @@ export default function MacroPageView() {
 
       {page && history && (
         <>
+          {regions.length > 1 && (
+            <div className="flex flex-wrap items-center gap-3">
+              <div role="tablist" aria-label="Region" className="inline-flex rounded border border-line bg-white p-0.5">
+                {regions.map((r) => (
+                  <button key={r.id} role="tab" aria-selected={region === r.id} onClick={() => chooseRegion(r.id)}
+                          className={"rounded px-3 py-1 text-[12px] transition " + (region === r.id
+                            ? "bg-navy font-medium text-white" : "text-navy hover:bg-lineSoft/60")}>
+                    {r.label}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[11px] text-muted">
+                {regions.find((r) => r.id === region)?.note}
+              </span>
+            </div>
+          )}
+
           <MetricStrip>
-            {HEADLINES.map(([theme, head, a, b], i) => {
-              const v = byId[head];
-              const t = history.themes.find((x) => x.id === theme);
-              const sub = [a, b].map((id) => byId[id]).filter(Boolean)
-                .map((x) => `${x.short} ${fmtLevel(x.now?.value, x)}`).join(" · ");
-              return (
-                <MetricCard key={theme} align={alignFor(i)}
-                            label={`${t?.label ?? theme}${v ? ` · ${v.short}` : ""}`}
-                            value={v ? fmtLevel(v.now?.value, v) : "—"}
-                            sub={v ? <>{fmtChange(v.now?.chg_12m, v)} in 12M · {monthLabel(v.now?.as_of)}
-                              <br />{sub}</> : "not stored yet"} />
-              );
-            })}
+            {headlines(history, region).map(({ theme, head, subs, gap }, i) => (
+              <MetricCard key={theme.id} align={alignFor(i)}
+                          label={`${theme.label}${head ? ` · ${head.short}` : ""}`}
+                          value={head ? fmtLevel(head.now?.value, head) : "—"}
+                          sub={head ? <>{fmtChange(head.now?.chg_12m, head)} in 12M · {monthLabel(head.now?.as_of)}
+                            <br />{subs.map((x) => `${x.short} ${fmtLevel(x.now?.value, x)}`).join(" · ")}</>
+                            : gap ? "no current source" : "not stored yet"} />
+            ))}
           </MetricStrip>
 
-          <MacroDashboard history={history} selected={pick?.variable ?? null}
+          <MacroDashboard history={history} region={region} selected={pick?.variable ?? null}
                           onSelect={(id) => setPick((p) => (p ? { ...p, variable: id } : p))} />
 
           <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
@@ -193,7 +238,7 @@ export default function MacroPageView() {
                           onPick={(view, signal) => setPick((p) => (p ? { ...p, view, signal } : p))} />
           </div>
 
-          <Panel title="Value and carry against the macro"
+          <Panel title={`Value and carry against the macro: ${regionLabel}`}
                  actions={<div className="flex items-center gap-2">
                    <InfoTip metric={MM.comovement} />
                    <Toggle label="Correlate" value={mode} onChange={setMode}
@@ -201,18 +246,20 @@ export default function MacroPageView() {
                                      ["levels", "levels"]] as const} />
                  </div>}
                  caption={<>Each cell is the correlation of a view&apos;s value or carry input with a macro
-                   variable over the months both have since {history.start.slice(0, 4)}. Tinted cells clear the
+                   variable of the region above over the months both have since {history.start.slice(0, 4)};
+                   every view is set against every region, so the US-vs-Europe and US-vs-Japan views can be
+                   read against either side. Tinted cells clear the
                    noise band<InfoTip metric={MM.band} /> two unrelated series of the same persistence would
                    reach by chance; pale ones do not. Twelve-month changes ask whether the two rose and fell
                    together; levels whether they sat high together, which slow series do by accident far more
                    often - their band is wider. Click a cell to open it below.</>}>
-            <ComovementTable page={page} history={history} mode={mode}
+            <ComovementTable page={page} history={history} region={region} mode={mode}
                              pick={pick ?? { view: "", signal: "value", variable: "" }}
                              onPick={setPick} />
 
             {pick && pickedView && pickedVar && (
               <div className="mt-4 border-t border-lineSoft pt-3">
-                <CellHeader history={history} mode={mode} pick={pick} viewLabel={pickedView.label}
+                <CellHeader history={history} region={region} mode={mode} pick={pick} viewLabel={pickedView.label}
                             variableLabel={pickedVar.label} />
                 <div className="mt-2 grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
                   <div>
@@ -316,19 +363,21 @@ function ScorecardNow({
 }
 
 function CellHeader({
-  history, mode, pick, viewLabel, variableLabel,
+  history, region, mode, pick, viewLabel, variableLabel,
 }: {
   history: MacroHistory;
+  region: MacroRegion;
   mode: Mode;
   pick: Pick_;
   viewLabel: string;
   variableLabel: string;
 }) {
   const cm = history.comovement;
+  const rt = regionTable(history, region);
   const i = cm.rows.findIndex((r) => r.view === pick.view && r.signal === pick.signal);
-  const j = cm.cols.indexOf(pick.variable);
+  const j = rt.cols.indexOf(pick.variable);
   const cell = (m: Mode) => (i < 0 || j < 0 ? null : {
-    rho: cm[m].rho[i][j], band: cm[m].band[i][j], n: cm[m].n[i][j], n_eff: cm[m].n_eff[i][j] });
+    rho: rt[m].rho[i][j], band: rt[m].band[i][j], n: rt[m].n[i][j], n_eff: rt[m].n_eff[i][j] });
   const a = cell(mode), b = cell(mode === "changes" ? "levels" : "changes");
   const view = history.views.find((v) => v.id === pick.view);
   const sig = view?.[pick.signal];
