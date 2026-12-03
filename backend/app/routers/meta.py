@@ -302,9 +302,11 @@ async def overview() -> dict:
                 FROM jsonb_array_elements(result->'views') v) AS views,
                (SELECT jsonb_agg(jsonb_build_object(
                     'id', m->'id', 'label', m->'label', 'short', m->'short', 'theme', m->'theme',
-                    'unit', m->'unit', 'now', m->'now'))
-                FROM jsonb_array_elements(result->'macro_history'->'variables') m) AS macro_now
-        FROM relative_value_run ORDER BY created_at DESC LIMIT 1
+                    'region', m->'region', 'unit', m->'unit', 'now', m->'now'))
+                FROM jsonb_array_elements(result->'macro_history'->'variables') m) AS macro_now,
+               (SELECT max(s.created_at) FROM relative_value_summary s
+                WHERE s.run_id = r.run_id) AS summary_at
+        FROM relative_value_run r ORDER BY created_at DESC LIMIT 1
         """)
     relative = None
     if rv:
@@ -313,6 +315,7 @@ async def overview() -> dict:
         relative = {
             "run_id": rv["run_id"], "created_at": rv["created_at"].isoformat(),
             "data_as_of": rv["data_as_of"].isoformat() if rv["data_as_of"] else None,
+            "summary_at": rv["summary_at"].isoformat() if rv["summary_at"] else None,
             "regime": macro.get("regime") if isinstance(macro.get("regime"), dict) else None,
             "growth_z": (macro.get("growth") or {}).get("z"),
             "inflation_z": (macro.get("inflation") or {}).get("z"),
@@ -320,6 +323,10 @@ async def overview() -> dict:
             "te_total": _jsonb(rv["te_total"]),
             "views": _jsonb(rv["views"]) or [],
             "macro": [now[k] for k in OVERVIEW_MACRO if k in now],
+            # Every variable's latest reading, all regions: the Return Forecasts
+            # overview tabulates the regions side by side. A few dozen small
+            # objects; the histories stay behind GET /returns/relative/macro.
+            "macro_all": list(now.values()),
             "macro_variables": len(now),
         }
 
