@@ -91,11 +91,10 @@ are incremental: the coefficient on eq_us means "over and above global equity".
 
 THE PAGES
 
-- Overview: the landing page. A strip of key figures (data date, factor count,
-  ten-year cash and US equity expectations, the growth/inflation reading, the
-  strongest relative-value view); a panel per section - Data, Factor Risk,
-  Return Forecasts, Portfolio Optimization (planned) - with three key figures
-  and its pages; and the latest stored runs with their age, flagged when due.
+- Overview: the landing page, a map of the four sections in the order the work
+  happens - Data, Factor Risk, Return Forecasts, Portfolio Optimization (planned)
+  - with each section's state from the latest stored runs, and what cuts across
+  them (this assistant, the model agent, the checked summaries, the refresh).
   Carries no figures the other pages do not.
 - Factor Risk overview: the section's landing page. What the risk model is, the
   state it is in today, the nine blocks, the pipeline end to end, and which page
