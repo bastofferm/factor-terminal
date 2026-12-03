@@ -95,12 +95,16 @@ async def _latest_summary(run_id: str, model: str | None = None,
     return _summary_row(await db.fetchrow(q + " ORDER BY created_at DESC LIMIT 1", *args))
 
 
-async def _run_row(run_id: str | None) -> dict | None:
+async def _run_row(run_id: str | None, history: bool = False) -> dict | None:
+    """A stored run. Its macro history - a few hundred kilobytes of monthly series
+    for the Macro page - is left in the database unless asked for, so the
+    scorecard, the summary and the overview do not carry it."""
+    result = "result" if history else "result - 'macro_history' AS result"
     if run_id:
-        row = await db.fetchrow("SELECT run_id, created_at, result FROM relative_value_run "
+        row = await db.fetchrow(f"SELECT run_id, created_at, {result} FROM relative_value_run "
                                 "WHERE run_id = $1", run_id)
     else:
-        row = await db.fetchrow("SELECT run_id, created_at, result FROM relative_value_run "
+        row = await db.fetchrow(f"SELECT run_id, created_at, {result} FROM relative_value_run "
                                 "ORDER BY created_at DESC LIMIT 1")
     if row is None:
         return None
@@ -133,6 +137,29 @@ async def latest() -> dict | None:
     return run
 
 
+@router.get("/macro")
+async def macro() -> dict | None:
+    """Return Forecasts > Macro: the latest run's macro history, with the parts of
+    the scorecard the page sets beside it. Null before the first run; `history`
+    is null for a run stored before the history was added."""
+    run = await _run_row(None, history=True)
+    if run is None:
+        return None
+    return {
+        "run_id": run["run_id"], "created_at": run["created_at"],
+        "data_as_of": run.get("data_as_of"), "assumptions": run.get("assumptions"),
+        "macro": run.get("macro"),
+        "views": [{"id": v["id"], "label": v["label"], "long": v["long"], "short": v["short"],
+                   "hedge": v.get("hedge"), "score": v.get("score"), "stance": v.get("stance"),
+                   "value_z": (v["signals"].get("value") or {}).get("z"),
+                   "carry_z": (v["signals"].get("carry") or {}).get("z"),
+                   "trend_z": (v["signals"].get("trend") or {}).get("z"),
+                   "macro_z": (v["signals"].get("macro") or {}).get("z")}
+                  for v in run.get("views", [])],
+        "history": run.get("macro_history"),
+    }
+
+
 @router.get("/runs")
 async def runs(limit: int = 20) -> list[dict]:
     rows = await db.fetch("SELECT run_id, created_at, as_of, data_as_of, forecast_run_id, assumptions "
@@ -163,6 +190,7 @@ def _work(job_id: str, req: RunRequest) -> None:
 
     try:
         result = prv.run(req.assumptions, progress=say, persist=True)
+        result.pop("macro_history", None)      # stored; GET /macro serves it
         with _LOCK:
             _JOBS[job_id].update(status="succeeded", result={**result, "summary": None})
     except Exception as exc:

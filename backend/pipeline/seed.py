@@ -146,6 +146,24 @@ RETURN_INPUT_LEVELS: list[tuple[str, str]] = [
     ("NYFED:ACM_FIT10", "NY Fed ACM 10Y fitted yield (return forecast input)"),
 ]
 
+# Monthly macro releases for the Return Forecasts > Macro page: the inflation and
+# activity the relative-value views are read against. Never factors, and nothing
+# in the scores reads them - the scorecard's macro signal keeps its market
+# proxies (NFCI first releases, the breakeven), which were known on their dates.
+#
+# FRED serves these revised and dated by the month they describe (the first of
+# the month), not by the day they were published, and they are stored that way:
+# right for a page that describes history beside the spreads, wrong for anything
+# that would trade on them. The page says so. (series, name, unit)
+MACRO_LEVELS: list[tuple[str, str, str]] = [
+    ("FRED:CPIAUCSL", "CPI, all items, seasonally adjusted (Macro page)", "index"),
+    ("FRED:CPILFESL", "CPI less food and energy, seasonally adjusted (Macro page)", "index"),
+    ("FRED:CFNAIMA3", "Chicago Fed National Activity Index, 3-month average (Macro page)", "index"),
+    ("FRED:INDPRO",   "Industrial production, seasonally adjusted (Macro page)", "index"),
+    ("FRED:PAYEMS",   "Nonfarm payrolls, thousands, seasonally adjusted (Macro page)", "index"),
+    ("FRED:UNRATE",   "Unemployment rate, seasonally adjusted (Macro page)", "percent"),
+]
+
 # Policy rates for the FX carry approximation. The warehouse has no forward points,
 # so carry is built from short-rate differentials (covered-interest-parity
 # approximation). Documented as an approximation in the factor construction.

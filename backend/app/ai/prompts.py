@@ -92,9 +92,19 @@ def canonical_header() -> str:
 # useful opening question depends entirely on what is on screen.
 STARTERS: dict[str, list[str]] = {
     "/": [
+        "What does each of the four sections do, and how do they feed each other?",
+        "Where does the terminal forecast returns, and where does it deliberately not?",
+        "Where should I start if I want to check whether it works?",
+    ],
+    "/factor-risk": [
         "What does this model do that a covariance matrix of securities does not?",
         "Why forty factors rather than ten, or four hundred?",
-        "Where should I start if I want to check whether it works?",
+        "Why are the factors residualised in this block order?",
+    ],
+    "/forecasts": [
+        "How do the ten-year forecasts and the relative-value signals differ?",
+        "Why is the band around each ten-year forecast so wide?",
+        "What does the macro reading change about the views?",
     ],
     "/health": [
         "Which inputs are lagging, and does it matter?",
@@ -130,5 +140,10 @@ STARTERS: dict[str, list[str]] = {
         "Which signal drives the strongest view, and do the others agree?",
         "Where do value and trend disagree, and what does the band say?",
         "How much of the credit view rests on the default-rate assumption?",
+    ],
+    "/returns/macro": [
+        "Which macro variables has this view's value moved with most clearly?",
+        "Why are so many level correlations faded while the changes are not?",
+        "Where do inflation and growth stand against their history since 2000?",
     ],
 }

@@ -42,6 +42,12 @@ after the film, is the one place that does, and only at ten years: capital marke
 assumptions built from yields, growth and valuation beside the risk model, not by
 it, and scored on 150 years of public data rather than asserted.
 
+The terminal opens on an overview of all four sections: Data, Factor Risk, Return
+Forecasts and Portfolio Optimization (planned). It shows each section's state from
+the latest stored runs, via `GET /api/meta/overview`. Factor Risk and Return
+Forecasts each open on an overview of their own before their working pages
+(`/factor-risk`, `/forecasts`).
+
 **[Documentation/return-based-multi-asset-factor-model.md](Documentation/return-based-multi-asset-factor-model.md)**
 is the model write-up: what each block needs, what the data actually supported, the
 decisions taken where the two differed, and the measured validation.
@@ -209,12 +215,13 @@ sql/            20 idempotent migrations, applied in order, fail-fast
 backend/
   core/         pure numpy — no database access, so every statistic is testable
                 stationarity · transforms · orthogonalize · regression
-                covariance · risk · distribution · returns
+                covariance · risk · distribution · returns · relative_value · macro
   pipeline/     ingestion, construction and estimation jobs
   agent/        the model agent: a LangGraph search over specifications
   app/          FastAPI: thin routers over raw SQL, plus the DeepSeek assistant
   tests/        517 tests, mostly against simulated data with known parameters
-frontend/       Next.js 14 + Plotly, nine pages
+frontend/       Next.js 14 + Plotly: a terminal overview, then four sections; Factor
+                Risk and Return Forecasts each open on an overview of their own
 scripts/        model probe, backfills, screenshots, the narrated film, and the
                 two document builds
 HowToSetupTerminalLocally/
@@ -486,6 +493,43 @@ The page names what the database cannot supply:
 - euro-area and Japanese real yields are not observable;
 - macro rests on market proxies;
 - the signals' out-of-sample record is not yet measured.
+
+### Macro
+
+**Macro** (`/returns/macro`) shows the economy the views were scored in: 24
+monthly series since 2000 in five themes.
+
+- **Inflation**: CPI and core CPI year on year, the 10-year breakeven, and the
+  scorecard's inflation momentum.
+- **Growth**: the Chicago Fed activity index, industrial production and payrolls
+  year on year, unemployment, and the scorecard's growth proxy.
+- **Financial conditions**: the NFCI, the St. Louis Fed stress index, the VIX and
+  the high-yield OAS.
+- **Interest rates**: fed funds, the 2- and 10-year yields, the 10-year real
+  yield, the 10y-3m curve and the ACM term premium.
+- **Equity market**: the S&P 500's twelve-month return, drawdown and realised
+  volatility, Shiller's CAPE and earnings growth.
+
+Beside them are the path of the scorecard's growth and inflation momentum, and a
+table of every view's value and carry input against every variable: one
+correlation per cell, in twelve-month changes or in levels. A cell opens into both
+series on one time axis and as a scatter.
+
+A correlation is tinted only where it clears ±2/√n_eff, where n_eff discounts the
+months for how slowly both series move. It is the smaller of the AR(1) and
+Bartlett estimates; on simulated unrelated series, 95-98% of correlations land
+inside the band. Slow series in levels share few independent months, so their
+band is near ±0.8 and most level correlations are faded on purpose.
+
+The history is built and stored with each relative-value run
+(`backend/pipeline/macro.py`), so the page always shows the same run as the
+scorecard. Only `GET /api/returns/relative/macro` serves it; the other endpoints
+leave it out.
+
+The six macro releases (`seed.MACRO_LEVELS`: CPI, core CPI, CFNAI, industrial
+production, payrolls, unemployment) are FRED's revised figures, dated by the month
+they describe rather than by publication. That is fine for reading history, and
+nothing in the scores reads them.
 
 ---
 
