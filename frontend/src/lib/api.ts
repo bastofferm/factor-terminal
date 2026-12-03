@@ -1044,8 +1044,6 @@ export interface Overview {
   } | null;
   relative_value: {
     run_id: string; created_at: string; data_as_of: string | null;
-    /** When the latest DeepSeek summary of this run was written; null if none. */
-    summary_at: string | null;
     regime: RvRegime | null; growth_z: number | null; inflation_z: number | null;
     vix: { level: number; z: number; pct: number; as_of: string } | null;
     te_total: number | null;
@@ -1054,9 +1052,6 @@ export interface Overview {
              value_z: number | null; carry_z: number | null }[];
     macro: { id: string; label: string; short: string; theme: MacroTheme;
              unit: MacroVariable["unit"]; now: MacroNow | null }[];
-    /** Every variable's latest reading, every region; absent from older APIs. */
-    macro_all?: { id: string; label: string; short: string; theme: MacroTheme; region?: MacroRegion | null;
-                  unit: MacroVariable["unit"]; now: MacroNow | null }[];
     macro_variables: number;
   } | null;
 }
