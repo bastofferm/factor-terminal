@@ -104,56 +104,15 @@ html, body {
   /* Named rather than left to the blanket rule below: an infinite animation at
      0.01ms is a loop that never rests, and `both` fill on a zero-length run is
      a race with the paint. Switched off outright, each lands on its end state. */
-  .rise, .sweep, .pulse, .apt-a, .apt-b, .rv-dot { animation: none; }
+  .rv-dot { animation: none; }
   .rv-ping { animation: none; opacity: 0; }
-  /* The sheen is a pass of light and nothing else, so it simply does not
-     happen. The marks are different and the difference matters: their resting
-     state is a dash shifted entirely off the path, which is how the drawing
-     starts. Switch the animation off without putting the offset back and the
-     seven glyphs are not undrawn, they are gone. */
-  .sheen { animation: none; opacity: 0; }
-  .glyph path, .glyph rect, .glyph circle,
-  .group:hover .glyph path,
-  .group:hover .glyph rect,
-  .group:hover .glyph circle {
-    animation: none;
-    stroke-dashoffset: 0;
-  }
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
 }
 
-/* --- the overview hero --------------------------------------------------- */
-/* The front door is the one screen in the app allowed any theatre, because it
-   is the only one a reader lands on without a question already in mind.
-   Everywhere else a chart draws and stops. All of this is decoration: it
-   carries no information that is not also in the text beside it, which is why
-   it can be switched off above without anything being lost. */
-.rise { animation: rise 0.5s cubic-bezier(0.22, 0.61, 0.36, 1) both; }
-@keyframes rise {
-  from { opacity: 0; transform: translateY(6px); }
-  to   { opacity: 1; transform: none; }
-}
-
-/* A span that draws itself across its own history. */
-.sweep {
-  animation: sweep 1s cubic-bezier(0.33, 1, 0.68, 1) both;
-  transform-origin: left center;
-}
-@keyframes sweep {
-  from { transform: scaleX(0); }
-  to   { transform: scaleX(1); }
-}
-
-/* The live indicator, which ought to look it. */
-.pulse { animation: pulse 2.6s ease-in-out infinite; }
-@keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50%      { opacity: 0.3; }
-}
-
+/* --- the relative-value scorecard ------------------------------------- */
 /* Today on a signal's histogram (Relative Value scorecard): the dot runs in from
    the left edge of the history to its percentile, then a ring keeps pinging off
    it. --dx is set per dot, the distance back to the left edge. The ring scales
@@ -172,68 +131,6 @@ html, body {
 @keyframes rv-ping {
   0%   { transform: scale(1);   opacity: 0.55; }
   100% { transform: scale(3.4); opacity: 0; }
-}
-
-/* --- the way-in tiles ---------------------------------------------------- */
-/* Each mark draws itself once, in the order its tile arrived, so the row
-   writes itself rather than appearing. Which is the honest gesture for this
-   app: every glyph is the shape of something the page behind it plots.
-
-   The dash is a flat 120 rather than each path's measured length. Every mark
-   lives in a 20-unit box and none comes close to that, and a dash longer than
-   the path it covers draws identically — measuring seven glyphs at runtime
-   would cost JavaScript for a result already known. */
-.glyph path, .glyph rect, .glyph circle {
-  stroke-dasharray: 120;
-  stroke-dashoffset: 120;
-  animation: glyph-draw 0.9s cubic-bezier(0.33, 1, 0.68, 1) forwards;
-  animation-delay: var(--draw-delay, 0ms);
-}
-@keyframes glyph-draw { to { stroke-dashoffset: 0; } }
-
-/* Hovering draws it again. The duration differs from the entrance on purpose:
-   an identical animation declaration is one the browser considers already
-   run, and it would sit there rather than restart. */
-.group:hover .glyph path,
-.group:hover .glyph rect,
-.group:hover .glyph circle {
-  animation: glyph-draw 0.55s cubic-bezier(0.33, 1, 0.68, 1) forwards;
-  animation-delay: 0ms;
-}
-
-/* One pass of light over each tile as it lands. Once, not on a loop — a row of
-   seven cards glinting forever is a slot machine. */
-.sheen {
-  left: -40%;
-  background: linear-gradient(90deg, transparent, #FFFFFF 50%, transparent);
-  opacity: 0;
-  animation: sheen 1.1s ease-out forwards;
-}
-@keyframes sheen {
-  0%        { transform: translateX(0);    opacity: 0; }
-  35%       { opacity: 0.55; }
-  100%      { transform: translateX(460%); opacity: 0; }
-}
-
-/* The masthead watermark, turning over between the exposure vector and the
-   equation that uses it. Two layers cross-fading on one clock rather than a
-   timer in JavaScript: there is no state here worth re-rendering React for,
-   and a stylesheet stops on its own when the reader asks for less motion.
-
-   The base opacities are the reduced-motion answer. With the animation off,
-   the first layer stands and the second stays hidden, so the card keeps a
-   watermark instead of stacking both on top of each other. */
-.apt-a { opacity: 1; animation: apt-a 19s ease-in-out infinite; }
-.apt-b { opacity: 0; animation: apt-b 19s ease-in-out infinite; }
-@keyframes apt-a {
-  0%, 40%  { opacity: 1; }
-  50%, 90% { opacity: 0; }
-  100%     { opacity: 1; }
-}
-@keyframes apt-b {
-  0%, 40%  { opacity: 0; }
-  50%, 90% { opacity: 1; }
-  100%     { opacity: 0; }
 }
 
 /* --- numbers ------------------------------------------------------------- */
