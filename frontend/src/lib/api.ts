@@ -942,6 +942,96 @@ interface Job<T> {
 export type RvJob = Job<RelativeValueRun>;
 export type RvSummaryJob = Job<RvSummary | { unverified: string[] }>;
 
+// --- the AI story ------------------------------------------------------------
+
+/** DeepSeek's prose. Every number in it was found in the data it was shown. */
+export interface RvStoryContent {
+  title: string;
+  punchlines: string[];
+  environment: { overview: string; regions: { region: MacroRegion; read: string }[] };
+  stories: { id: string; story: string; action: string; watch: string }[];
+  portfolio: { thesis: string; valuation: string; positioning: string; macro_fit: string;
+               actions: string[] };
+  quant: { signals: string; macro: string; links: string; limits: string };
+  risks: string[];
+}
+
+/** A signal of a lead view: z null when the view has it but could not score it
+ *  this month (its data stopped more than two months before the run). */
+export interface RvStorySignal { z: number | null; pct: number | null; measure: string | null;
+                                 as_of: string | null }
+
+/** A view input's co-movement with a macro indicator that clears its noise band. */
+export interface RvStoryLink {
+  signal: "value" | "carry"; variable: string; label: string; region: MacroRegion;
+  mode: "changes" | "levels"; rho: number; band: number; n_eff: number | null;
+}
+
+export type RvStoryVerb = "establish" | "add" | "trim" | "hold" | "none";
+
+export interface RvStoryLead {
+  id: string; label: string; long: string; short: string | null; hedge: string | null;
+  stance: string; score: number; change: number | null; act: boolean;
+  tilt: number | null; te: number | null;
+  anchor_excess: number | null; anchor_per_risk: number | null;
+  signals: Record<RvSignalKey, RvStorySignal | null>;
+  /** The pipeline's action this month, from the stance and the no-trade band. */
+  action: { verb: RvStoryVerb; text: string };
+  links: RvStoryLink[];
+}
+
+export interface RvStoryIndicator {
+  id: string; region: MacroRegion; theme: MacroTheme; label: string; short: string | null;
+  unit: MacroVariable["unit"]; reading: string | null; licence: string | null;
+  value: number; as_of: string; chg_3m: number | null; chg_12m: number | null;
+  pct: number | null; mean: number | null;
+  /** The latest 12-month change in standard deviations of the span's 12-month changes. */
+  chg_z: number | null;
+  lag_months: number; stale: boolean;
+  /** Why it stands out: an extreme decile, an unusual change. Empty when it does not. */
+  why: string[];
+}
+
+export interface RvStoryExposure {
+  fund: string; label: string; bucket: string; weight: number;
+  from: { view: string; role: string; weight: number }[];
+  anchor_rank: number | null; anchor_per_risk: number | null;
+  anchor: "with" | "against" | null;
+}
+
+/** What the story is built around, computed from the run by the pipeline's code. */
+export interface RvStoryFacts {
+  lead: RvStoryLead[];
+  notable_signals: ({ view: string; label: string; signal: RvSignalKey } & RvStorySignal)[];
+  conflicts: { view: string; label: string; value_z: number; trend_z: number }[];
+  exposures: {
+    funds: RvStoryExposure[];
+    buckets: { bucket: string; weight: number }[];
+    cash: number; gross: number;
+    te_independent: number | null; te_correlated: number | null; te_budget: number | null;
+    budget_used: number | null; scale: number | null;
+    shared_legs: { fund: string; label: string; views: string[] }[];
+    anchor_classes: number; anchor_median_per_risk: number | null; with_anchor: number | null;
+  };
+  macro: { start: string | null; end: string | null; indicators: RvStoryIndicator[];
+           notable: string[]; gaps: { region: MacroRegion; theme: MacroTheme; note: string }[] };
+  regime: RvRegime | null;
+}
+
+export interface RvStory {
+  story_id: number; run_id: string; created_at: string; model: string;
+  content: RvStoryContent;
+  attempts: number;
+  usage: { prompt_tokens: number | null; cached_tokens: number | null;
+           completion_tokens: number | null };
+  /** False when the run's extract has changed since the story was written. */
+  current: boolean;
+  facts: RvStoryFacts;
+  data_as_of: string | null;
+}
+
+export type RvStoryJob = Job<RvStory | { unverified: string[] }>;
+
 export interface RvDefaults {
   assumptions: Record<string, any>;
   views: { id: string; label: string; long: string; short: string | null; hedge: string | null;
@@ -1169,6 +1259,13 @@ export const api = {
     post<{ summary?: RvSummary; job_id?: string }>("/api/returns/relative/summary",
                                                    { run_id: runId, force }),
   rvSummaryGet: (jobId: string) => get<RvSummaryJob>(`/api/returns/relative/summary/${jobId}`),
+  /** The latest stored story of a run, or null; never calls the model. */
+  rvStoryLatest: (runId: string | null) =>
+    get<RvStory | null>(`/api/returns/relative/story${runId ? `?run_id=${encodeURIComponent(runId)}` : ""}`),
+  /** A stored story of the same extract comes back at once; otherwise a job to poll. */
+  rvStory: (runId: string | null, force = false) =>
+    post<{ story?: RvStory; job_id?: string }>("/api/returns/relative/story", { run_id: runId, force }),
+  rvStoryGet: (jobId: string) => get<RvStoryJob>(`/api/returns/relative/story/${jobId}`),
   rvMacro: () => get<MacroPage | null>("/api/returns/relative/macro"),
   agentCandidate: (runId: string, candidateId: string) =>
     get<AgentCandidateDetail>(`/api/agent/run/${runId}/candidate/${candidateId}`),
