@@ -140,8 +140,8 @@ Credit index yields & FRED \code{BAMLH0A0HYM2EY}, \code{BAMLC0A0CMEY}: ICE BofA 
 Financial conditions & Chicago Fed NFCI, first releases on publication dates (\code{FRED:NFCI@release}) & \tbl{fact\_input\_level} \\
 Equity volatility & FRED \code{VIXCLS} & \tbl{fact\_input\_level} \\
 US Treasury curve & FRED \code{DGS1MO}--\code{DGS30} & \tbl{fact\_input\_level} $\bowtie$ \tbl{ref\_level\_series} \\
-Country CAPE & Barclays (USA, Europe, Japan) & \tbl{fact\_cape\_country} \\
-US valuation, CPI, GS10 & Shiller & \tbl{fact\_shiller\_us} \\
+Country CAPE & Barclays (Europe, Japan; six EM markets for the macro history) & \tbl{fact\_cape\_country} \\
+US CAPE (every row), CPI, GS10 & Shiller & \tbl{fact\_shiller\_us} \\
 Ten-year anchor & latest forecast run & \tbl{return\_forecast\_run.result} \\
 \bottomrule
 \end{tabularx}
@@ -289,7 +289,7 @@ leg is cheaper, then $z^{V}_m$ by \eqref{eq:z}:
 \textbf{View} & \textbf{Raw value signal $X^{V}_m$} & \textbf{From} \\
 \midrule
 US equities vs TIPS & $\mathrm{ECY}_m = 1/\mathrm{CAPE}_m - \bigl(\mathrm{GS10}_m - \pi^{10y}_m\bigr)$, $\pi^{10y}_m = (\mathrm{CPI}_m/\mathrm{CPI}_{m-120})^{1/10}-1$ & Shiller, 1881 \\
-Europe, Japan vs US & $1/\mathrm{CAPE}^{\text{region}}_m - 1/\mathrm{CAPE}^{\text{USA}}_m$ (both Barclays) & Barclays, 1982 \\
+Europe, Japan vs US & $1/\mathrm{CAPE}^{\text{region}}_m - 1/\mathrm{CAPE}^{\text{US}}_m$ (region Barclays, US Shiller) & Barclays, 1982 \\
 EM vs US & $d^{\text{EEM}}_m - d^{\text{SPY}}_m$ (trailing 12-month distribution yields) & fund, 2004 \\
 High yield vs IG & $d^{\text{HYG}}_m - d^{\text{LQD}}_m$ & fund, 2008 \\
 TIPS vs nominals & $-\,\mathrm{T10YIE}_m$ & FRED, 2003 \\
@@ -303,17 +303,22 @@ Each choice trades the ideal measure for one with decades of history. The excess
 yield uses one construction from 1881 to today so its $z$ compares like with like; the
 TIPS real yield (the natural partner) starts in 2003, too short for the norm, and is
 shown in the level column instead. Credit uses distribution yields because the ICE
-BofA OAS on FRED starts only in May 2023. The emerging-market view compares
-distribution yields because no EM CAPE is long enough for a norm.
+BofA OAS on FRED starts only in May 2023 and the effective yields in December 2023. The
+emerging-market view compares distribution yields because no EM CAPE is long enough for
+a norm. The regional views take the US CAPE from Shiller, as the US-vs-TIPS view and the
+ten-year forecasts do, so the page quotes one US number; Barclays' own US CAPE (39.35
+against Shiller's 40.58 for September 2026, the two series correlating at 0.98 in
+earnings yield since 1982) is not read.
 
 \lineage{Shiller; Barclays Indices; fund distributions; FRED; NY Fed.}
 {\tbl{fact\_shiller\_us}\code{(cape, gs10, cpi)}; \tbl{fact\_cape\_country}
 (\code{source='barclays'}); \tbl{fact\_input\_return}\code{(close, adj\_close)};
 \tbl{fact\_input\_level} (\code{FRED:T10YIE}, \code{NYFED:ACM\_TP10}).}
 {\tbl{relative\_value\_run.result.views[*].signals.value}\code{(z, raw, mean, pct, n,
-from, as\_of, label, how, licence, dist)}; the spread as quoted in
-\code{views[*].spread\{label, value, note\}}.}
-{\code{pipeline/relative\_value.py: \_value, \_shiller\_ecy, view\_spread};
+from, as\_of, label, how, licence, dist)}; the spread as quoted, with its working, in
+\code{views[*].spread\{label, value, note, as\_of, tex, calc, plain, terms, why\}}.}
+{\code{pipeline/relative\_value.py: \_value, \_us\_cape, \_shiller\_ecy, view\_spread,
+spread\_formula};
 \code{core/returns.py: income\_yield}.}
 
 \begin{figure}[htbp]
@@ -592,9 +597,10 @@ credit\_detail}.}
 
 Beside the $z$-scores the page shows the numbers a reader would quote for each leg, and
 the spread the value $z$ ranks, each with its source, because the sources differ in
-ways that matter: Shiller's and Barclays' US CAPE are not the same number (39.35 and
-40.71 at the latest prints), Shiller's earnings run months behind his prices, and a
-credit yield here is the effective yield of the ICE BofA index, not the fund's own.
+ways that matter: Shiller's earnings run months behind his prices, and a credit yield
+here is the effective yield of the ICE BofA index, not the fund's own. The US CAPE is
+Shiller's on every row, at its latest month, so SPY reads the same number wherever it
+is a leg.
 
 \begin{center}\small
 \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{34mm}X@{}}
@@ -603,7 +609,7 @@ credit yield here is the effective yield of the ICE BofA index, not the fund's o
 \midrule
 US equities vs TIPS & CAPE 40.7 and trailing P/E 26.1 (Shiller); TIPS real yield 2.78\% (\code{DFII10}) \\
 High yield vs IG & effective yield 8.42\% and OAS 360\,bp (ICE BofA US High Yield); 5.98\% and 96\,bp (ICE BofA US Corporate) \\
-Europe, Japan vs US & Barclays CAPE 22.3, 29.9 against 39.4 (September) \\
+Europe, Japan vs US & Barclays CAPE 22.3, 29.9 (September) against Shiller's 40.7 (October) \\
 EM vs US & distribution yields 1.96\% and 1.08\% \\
 TIPS vs nominals & real yield 2.78\%, curve at 8.5y 4.88\%, breakeven 2.15\% \\
 Treasuries vs cash & curve at 8.5y 4.88\%, cash 3.89\%, ACM term premium 0.94\% \\
@@ -611,11 +617,31 @@ Treasuries vs cash & curve at 8.5y 4.88\%, cash 3.89\%, ACM term premium 0.94\% 
 \end{tabularx}
 \end{center}
 
+Each spread carries its working, which the page shows on hover: the definition, the
+same with the month's inputs, every symbol with its value, source and date, and how the
+number squares with the levels beside it. The inputs are read from the series the value
+$z$ ranks, in the month of its latest observation, and an intermediate is printed to a
+third decimal where two would leave the printed subtraction a hundredth off. For high
+yield against investment grade on 1 December 2026:
+\[
+\Delta DY = DY_{\mathrm{HYG}} - DY_{\mathrm{LQD}} = 6.07\% - 4.78\% = +1.29\%,
+\qquad
+y^{\mathrm{ICE}}_{\mathrm{HY}} - y^{\mathrm{ICE}}_{\mathrm{IG}} = 8.42\% - 5.98\% = 2.44\%.
+\]
+The distribution yield counts the coupons the fund paid over twelve months, after its
+fee, over today's price; it trails moves in yields and leaves out the pull to par of
+bonds priced below it, which the effective yield counts. High yield falls further short
+of its index yield than investment grade, so the gap the $z$ ranks is the narrower one.
+For Europe against the US, both CAPEs are taken at the last month Barclays has, so the
+spread uses Shiller's September 40.58 while the level column shows the latest, October's
+40.71.
+
 \lineage{Shiller, Barclays, FRED, NY Fed, fund distributions.}
 {As for the signals.}
 {\tbl{relative\_value\_run.result.views[*].levels[*]}\code{\{leg, fund, label, value,
 unit, as\_of, source, note\}}, \code{views[*].spread}, \code{views[*].detail}.}
-{\code{pipeline/relative\_value.py: view\_levels, view\_spread}.}
+{\code{pipeline/relative\_value.py: view\_levels, view\_spread, spread\_formula};
+\code{components/returns/RvSpread.tsx}.}
 
 % =====================================================================
 \section{Runs, summaries and caveats}

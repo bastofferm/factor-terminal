@@ -404,3 +404,109 @@ def test_live_run_stays_inside_the_te_budget(live):
 def test_live_run_names_its_caveats_and_licences(live):
     assert any("out-of-sample record" in c for c in live["caveats"])
     assert {l["source"] for l in live["licences"]} <= {"shiller", "barclays"}
+
+
+# ---------------------------------------------------------------------------
+# one US CAPE, and the spread worked out
+# ---------------------------------------------------------------------------
+
+def _monthly_inputs(months: int = 240) -> prv.Inputs:
+    """Shiller and Barclays series on one month-end index; Barclays' own US CAPE
+    deliberately absent, as load_inputs no longer reads it."""
+    idx = pd.date_range("2006-01-31", periods=months, freq="ME")
+    sh = pd.DataFrame({"cape": np.linspace(25.0, 40.58, months), "gs10": 5.24,
+                       "cpi": 100 * 1.03 ** (np.arange(months) / 12),
+                       "price": 1.0, "earnings": 1.0}, index=idx)
+    cape = {"Europe": pd.Series(np.linspace(15.0, 22.34, months), idx),
+            "Japan": pd.Series(np.linspace(20.0, 29.94, months), idx)}
+    lv = {k: pd.Series(dtype=float) for k in prv.LEVELS}
+    return prv.Inputs(ret={}, income={}, levels=lv, us_curve=pd.DataFrame(), cape=cape,
+                      shiller=sh, forecast=None, licences=[])
+
+
+def test_the_us_cape_is_shillers_on_every_row():
+    inp = _monthly_inputs()
+    us = inp.shiller["cape"].iloc[-1]
+    # The regional value spread takes Shiller's US CAPE, not Barclays'.
+    x, meta = prv._value(prv.BY_ID["eu_vs_us_eq"], inp)
+    assert x.iloc[-1] == pytest.approx(1 / 22.34 - 1 / us)
+    assert "Shiller" in meta["how"] and meta["licence"] == "barclays"
+    # The Level column quotes one US number wherever SPY is a leg.
+    inp.income.update({"EEM": pd.Series([0.0196], [inp.shiller.index[-1]]),
+                       "SPY": pd.Series([0.0108], [inp.shiller.index[-1]])})
+    for vid, leg in (("us_eq_vs_tips", "long"), ("eu_vs_us_eq", "short"),
+                     ("jp_vs_us_eq", "short"), ("em_vs_us_eq", "short")):
+        spy = [l for l in prv.view_levels(prv.BY_ID[vid], inp)
+               if l["leg"] == leg and l["label"] == "CAPE"]
+        assert len(spy) == 1 and spy[0]["value"] == us and spy[0]["source"] == "Shiller, S&P 500", vid
+
+
+def _value_now(x: pd.Series, z: float | None = 0.5) -> dict:
+    x = x.dropna()
+    return {"raw": float(x.iloc[-1]), "as_of": x.index[-1].date().isoformat(),
+            "from": x.index[0].date().isoformat(), "z": z}
+
+
+def test_regional_spread_closes_on_the_cell_and_says_when_it_is_unscored():
+    inp = _monthly_inputs()
+    v = prv.BY_ID["eu_vs_us_eq"]
+    x, _ = prv._value(v, inp)
+    s = prv.view_spread(v, _value_now(x, z=None), prv.view_levels(v, inp), inp)
+    assert s["label"] == "EY gap" and s["value"] == pytest.approx(1 / 22.34 - 1 / 40.58)
+    # Two decimals would print 4.48% - 2.46% = +2.01%; three close it.
+    assert s["calc"][0].endswith(r"= 4.476\% - 2.464\% = +2.01\%")
+    assert [t["source"] for t in s["terms"]] == ["Barclays, Europe", "Shiller"]
+    assert "left out of this month's score" in s["why"]["text"]
+    assert "left out" not in prv.view_spread(v, _value_now(x), prv.view_levels(v, inp), inp)["why"]["text"]
+
+
+def test_ecy_spread_shows_the_inputs_the_z_ranks():
+    inp = _monthly_inputs()
+    v = prv.BY_ID["us_eq_vs_tips"]
+    x, _ = prv._value(v, inp)
+    s = prv.view_spread(v, _value_now(x), prv.view_levels(v, inp), inp)
+    t = {term["plain"]: term["value"] for term in s["terms"]}
+    assert 1 / t["CAPE"] - (t["y10"] - t["pi10"]) == pytest.approx(s["value"])
+    assert t["pi10"] == pytest.approx((t["CPI_t"] / t["CPI_t-120"]) ** 0.1 - 1)
+    assert s["calc"][-1].endswith(f"= {s['value'] * 100:+.2f}" + r"\%")
+
+
+def test_credit_spread_explains_the_gap_to_the_index_yields():
+    inp = _monthly_inputs()
+    day = pd.Timestamp("2026-12-01")
+    inp.income.update({"HYG": pd.Series([0.0607], [day]), "LQD": pd.Series([0.0478], [day])})
+    eom = pd.date_range("2023-12-31", "2026-12-31", freq="ME")
+    inp.levels.update({"hy_ey": pd.Series(0.0842, eom), "ig_ey": pd.Series(0.0598, eom),
+                       "hy_oas": pd.Series(0.0351, eom), "ig_oas": pd.Series(0.0095, eom)})
+    v = prv.BY_ID["hy_vs_ig"]
+    value = {"raw": 0.0607 - 0.0478, "as_of": "2026-12-31", "from": "2008-04-30", "z": -1.16}
+    s = prv.view_spread(v, value, prv.view_levels(v, inp), inp, min_months=60)
+    assert s["label"] == "dist. yield gap" and s["as_of"] == "2026-12-01"
+    assert s["calc"] == [r"\Delta DY = 6.07\% - 4.78\% = +1.29\%"]
+    why = s["why"]["text"]
+    assert "8.42% - 5.98% = +2.44%" in why and "256 bp" in why
+    assert "shrinks from 2.44% to 1.29%" in why and "37 months against the 60" in why
+
+
+def test_breakeven_spread_names_a_newer_print():
+    inp = _monthly_inputs()
+    d1, d2 = pd.Timestamp("2026-12-01"), pd.Timestamp("2026-12-02")
+    inp.levels.update({"t10yie": pd.Series([0.0218, 0.0216], [d1, d2]),
+                       "dgs10": pd.Series([0.0506], [d1]), "dfii10": pd.Series([0.0288], [d1])})
+    v = prv.BY_ID["tips_vs_nominal"]
+    value = {"raw": -0.0216, "as_of": "2026-12-31", "from": "2003-01-31", "z": -0.12}
+    s = prv.view_spread(v, value, prv.view_levels(v, inp), inp)
+    assert s["value"] == pytest.approx(0.0216)
+    assert s["calc"][1].startswith(r"y_{10} - r_{10} = 5.06\% - 2.88\% = 2.18\%")
+    assert "newer than the last pair of yields" in s["why"]["text"]
+    # On a day with all three, one line: the breakeven is the subtraction.
+    inp.levels["t10yie"] = pd.Series([0.0218], [d1])
+    s = prv.view_spread(v, {**value, "raw": -0.0218}, prv.view_levels(v, inp), inp)
+    assert s["calc"] == [r"\pi^{\mathrm{BE}}_{10} = 5.06\% - 2.88\% = 2.18\%"]
+
+
+def test_spread_without_inputs_keeps_its_note():
+    v = prv.BY_ID["duration"]
+    value = {"raw": 0.0094, "as_of": "2026-10-31", "from": "2000-01-31", "z": 0.9, "how": "ACM"}
+    s = prv.view_spread(v, value, [])
+    assert s == {"label": "term premium", "value": 0.0094, "note": "ACM"}

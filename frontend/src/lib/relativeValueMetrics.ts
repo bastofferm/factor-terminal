@@ -77,9 +77,10 @@ export const RV_METRICS: Record<string, Metric> = {
     what: "The plain number behind each leg, the one a reader would quote: a P/E for equities, "
         + "a yield for bonds and credit, the cash rate against cash. Long leg left of the slash, "
         + "short leg right, as in the Legs column.",
-    how: "US equities: Shiller's CAPE (the trailing P/E and the TIPS real yield are in the "
-       + "row's detail). Europe and Japan against the US: Barclays' CAPE on both sides, the "
-       + "series the value signal uses. EM: trailing distribution yields - there is no "
+    how: "The US CAPE is Shiller's S&P 500 CAPE on every row, at its latest month - the same "
+       + "number the ten-year forecasts use (the trailing P/E and the TIPS real yield are in the "
+       + "US row's detail). Europe and Japan: Barclays' CAPE, the only long country series in "
+       + "the database. EM: trailing distribution yields - there is no "
        + "emerging-market P/E in the database. High yield and investment grade: the effective "
        + "yield of the ICE BofA index (FRED), with its OAS in the detail. TIPS: the 10-year real "
        + "yield; IEF: the Treasury curve at 8.5 years; cash: fed funds.",
@@ -93,13 +94,15 @@ export const RV_METRICS: Record<string, Metric> = {
         + "a reader would: the row reads level, spread, z.",
     how: "US equities vs TIPS: Shiller's excess CAPE yield. High yield vs investment grade: "
        + "the HYG less LQD distribution-yield gap. Europe and Japan vs the US: the gap between "
-       + "the two CAPE earnings yields. EM vs US: the distribution-yield gap. TIPS vs nominals: "
-       + "the 10-year breakeven. Duration: the ACM term premium. Commodities and gold have no "
-       + "valuation measure.",
-    read: "Where the spread is not simply the gap between the two levels beside it, it is "
-        + "because the z needs decades of history and the obvious measure does not have them "
-        + "(TIPS start in 2003, the OAS on FRED in 2023); hover the cell for the plain gap. The "
-        + "breakeven is shown as quoted: a high one makes TIPS dear, so its z is negative.",
+       + "the two CAPE earnings yields (Barclays for the region, Shiller for the US). EM vs US: "
+       + "the distribution-yield gap. TIPS vs nominals: the 10-year breakeven. Duration: the ACM "
+       + "term premium. Commodities and gold have no valuation measure.",
+    read: "Hover a spread for its formula, the same formula with this month's numbers, each "
+        + "input with its source and date, and how it squares with the Level column. Where the "
+        + "spread is not simply the gap of the two levels beside it, it is because the z needs a "
+        + "long history the obvious measure does not have (FRED's ICE effective yields start in "
+        + "December 2023). The breakeven is shown as quoted: a high one makes TIPS dear, so its "
+        + "z is negative.",
   },
   history: {
     title: "The score over the last 36 months",

@@ -859,7 +859,33 @@ export interface RvView {
   levels?: RvLevel[];
   /** The spread the value z ranks, as quoted (decimal); null for a view with no
    *  value signal, absent on runs stored before it was added. */
-  spread?: { label: string; value: number; note: string | null } | null;
+  spread?: RvSpread | null;
+}
+
+/** One symbol of a spread's formula. A null value is a model quantity the page
+ *  does not hold (the ACM model's own yields). */
+export interface RvSpreadTerm {
+  tex: string; plain: string; what: string;
+  value: number | null;
+  /** "x" a multiple, "pct" a decimal rate, "num" an index level. */
+  unit: "x" | "pct" | "num";
+  as_of: string | null; source: string;
+}
+
+/** The spread the value z ranks. Runs stored before the worked formula have
+ *  only label, value and note. */
+export interface RvSpread {
+  label: string; value: number; note: string | null;
+  /** The month the inputs were taken: the value signal's latest observation. */
+  as_of?: string | null;
+  /** The definition, one display line each (LaTeX). */
+  tex?: string[];
+  /** The same with this month's numbers, ending on the cell's value (LaTeX). */
+  calc?: string[];
+  plain?: string;
+  terms?: RvSpreadTerm[];
+  /** How it squares with the Level column: text, and the same with $...$ maths. */
+  why?: { text: string; tex: string } | null;
 }
 
 export interface RvClassRow {

@@ -198,7 +198,9 @@ class Inputs:
     income: dict[str, pd.Series]       # fund -> trailing 12-month distribution yield, daily
     levels: dict[str, pd.Series]       # name -> daily level (decimals; NFCI and VIX as published)
     us_curve: pd.DataFrame             # month-end x tenor, decimals
-    cape: dict[str, pd.Series]         # Barclays 'USA', 'Europe', 'Japan', monthly
+    # Barclays 'Europe', 'Japan' and six EM markets, monthly. The US CAPE is
+    # Shiller's, in `shiller`, on every row: one US number across the page.
+    cape: dict[str, pd.Series]
     shiller: pd.DataFrame
     forecast: dict | None              # latest return_forecast_run, with run_id and created_at
     licences: list[dict]
@@ -246,8 +248,10 @@ def load_inputs(cur) -> Inputs:
         income[t] = rt.income_yield(px["close"], px["adj"])
     levels = {k: _level_history(cur, sid, pct) for k, (sid, pct) in LEVELS.items()}
     # The six EM markets are read for the macro history's EM valuation only.
+    # Barclays' own US CAPE is not read: the US is Shiller's S&P 500 CAPE on every
+    # row, as in the ten-year forecasts (return_forecast.CAPE_SOURCE).
     cape = {c: rf._cape(cur, c, "barclays")
-            for c in ("USA", "Europe", "Japan", *macro_history.EM_CAPE)}
+            for c in ("Europe", "Japan", *macro_history.EM_CAPE)}
     return Inputs(ret, income, levels, _curve_history(cur, rf.US_CURVE), cape, rf._shiller(cur),
                   _latest_forecast(cur), rf._licences(cur))
 
@@ -300,6 +304,15 @@ def _shiller_ecy(sh: pd.DataFrame) -> pd.Series:
     return (1.0 / sh["cape"] - (sh["gs10"] / 100.0 - infl10)).dropna()
 
 
+def _us_cape(inp: Inputs) -> pd.Series:
+    """The US CAPE, monthly: Shiller's S&P 500 CAPE, the one series every row,
+    the ten-year forecasts and the macro page quote. Barclays' US CAPE is a
+    different construction - 39.4 against Shiller's 40.6 for September 2026 -
+    and two US numbers on one page read as a contradiction."""
+    sh = inp.shiller
+    return sh["cape"].dropna() if "cape" in sh else pd.Series(dtype=float)
+
+
 def _cpi_3m(sh: pd.DataFrame) -> pd.Series:
     """Annualised three-month CPI inflation (not seasonally adjusted, as TIPS accrue)."""
     cpi = sh["cpi"].dropna()
@@ -349,11 +362,12 @@ def _value(view: View, inp: Inputs) -> tuple[pd.Series | None, dict]:
             "how": "1/CAPE - (GS10 - trailing 10y CPI inflation), Shiller's monthly data from 1881"}
     if view.id in ("eu_vs_us_eq", "jp_vs_us_eq"):
         region = "Europe" if view.id == "eu_vs_us_eq" else "Japan"
-        a, b = inp.cape[region], inp.cape["USA"]
+        a, b = inp.cape[region], _us_cape(inp)
         x = (1.0 / a - 1.0 / b).dropna()
-        return x, {"label": f"CAPE earnings yield, {region} - USA", "unit": "pct",
+        return x, {"label": f"CAPE earnings yield, {region} - US", "unit": "pct",
                    "licence": "barclays",
-                   "how": f"1/CAPE {region} - 1/CAPE USA, both Barclays, monthly from 1982"}
+                   "how": f"1/CAPE {region} (Barclays) - 1/CAPE US (Shiller, S&P 500), "
+                          f"monthly from 1982"}
     if view.id == "em_vs_us_eq":
         x = (_m(inp.income["EEM"]) - _m(inp.income["SPY"])).dropna()
         return x, {"label": "distribution yield, EEM - SPY", "unit": "pct", "licence": None,
@@ -404,10 +418,11 @@ def view_levels(view: View, inp: Inputs) -> list[dict]:
 
     The first item per leg is the one the scorecard shows; the rest are in the
     row's detail. Each says what it is and where it is from, because the sources
-    differ in ways that matter: Shiller's and Barclays' US CAPE are not the same
-    number, Shiller's earnings run months behind his prices, and a credit yield
-    here is the effective yield of the ICE BofA index, not the fund's own yield
-    (HYG and LQD track iBoxx indices and charge a fee).
+    differ in ways that matter: Shiller's earnings run months behind his prices,
+    and a credit yield here is the effective yield of the ICE BofA index, not the
+    fund's own yield (HYG and LQD track iBoxx indices and charge a fee). The US
+    CAPE is Shiller's on every row (_us_cape), at its latest month, so SPY reads
+    the same number wherever it is a leg.
     """
     out: list = []
     sh = inp.shiller
@@ -418,9 +433,11 @@ def view_levels(view: View, inp: Inputs) -> list[dict]:
         v, on = _latest(inp.cape[country])
         return _item(leg, fund, "CAPE", v, on, "x", f"Barclays, {country}")
 
+    def us_cape(leg):
+        return _item(leg, "SPY", "CAPE", *_latest(_us_cape(inp)), "x", "Shiller, S&P 500")
+
     if view.id == "us_eq_vs_tips":
-        cape, cape_on = _latest(sh["cape"])
-        out.append(_item("long", "SPY", "CAPE", cape, cape_on, "x", "Shiller, S&P 500"))
+        out.append(us_cape("long"))
         p, e = sh["price"].dropna(), sh["earnings"].dropna()
         if not p.empty and not e.empty:
             out.append(_item("long", "SPY", "P/E", p.iloc[-1] / e.iloc[-1], p.index[-1].date().isoformat(),
@@ -431,13 +448,13 @@ def view_levels(view: View, inp: Inputs) -> list[dict]:
                          "10y TIPS (FRED DFII10)"))
     elif view.id in ("eu_vs_us_eq", "jp_vs_us_eq"):
         region = "Europe" if view.id == "eu_vs_us_eq" else "Japan"
-        out += [barclays_cape("long", view.long, region), barclays_cape("short", "SPY", "USA")]
+        out += [barclays_cape("long", view.long, region), us_cape("short")]
     elif view.id == "em_vs_us_eq":
         for leg, fund in (("long", "EEM"), ("short", "SPY")):
-            out.append(_item(leg, fund, "dist. yield", *_latest(_m(inp.income[fund])), "pct",
+            out.append(_item(leg, fund, "dist. yield", *_latest(inp.income[fund]), "pct",
                              "trailing 12-month distributions over price",
                              "no emerging-market P/E in the database" if fund == "EEM" else None))
-        out.append(barclays_cape("short", "SPY", "USA"))
+        out.append(us_cape("short"))
     elif view.id == "hy_vs_ig":
         for (fund, ey_key, oas_key, name), leg in zip(CREDIT_LEGS, ("long", "short")):
             out.append(_item(leg, fund, "yield", *_latest(inp.levels[ey_key]), "pct",
@@ -464,57 +481,310 @@ def view_levels(view: View, inp: Inputs) -> list[dict]:
     return [x for x in out if x is not None]
 
 
-def view_spread(view: View, value: dict | None, levels: list[dict]) -> dict | None:
+SPREAD_LABEL = {"us_eq_vs_tips": "ECY", "hy_vs_ig": "dist. yield gap", "eu_vs_us_eq": "EY gap",
+                "jp_vs_us_eq": "EY gap", "em_vs_us_eq": "yield gap", "tips_vs_nominal": "breakeven",
+                "duration": "term premium"}
+
+
+def view_spread(view: View, value: dict | None, levels: list[dict], inp: Inputs | None = None,
+                min_months: int = 60) -> dict | None:
     """The spread the value z ranks, named and quoted the way a reader would.
 
     It is the value signal's raw input, so the scorecard reads level, spread, z
-    in a line. Where that input is not simply the gap between the two levels
-    beside it - the measure behind a z needs decades of history, and TIPS, the
-    OAS and forward-looking yields do not have them - the note says what the
-    plain gap is too. The breakeven is shown as quoted, positive; the value z is
-    of its negative, since a high breakeven makes inflation protection dear.
+    in a line. With the inputs, it also carries how it is calculated
+    (spread_formula): the definition, the same with this month's numbers in it,
+    and where it parts from the Level column beside it. The breakeven is shown as
+    quoted, positive; the value z is of its negative, since a high breakeven
+    makes inflation protection dear.
     """
     if not value or value.get("raw") is None:
         return None
     raw = float(value["raw"])
-    lv = {(x["leg"], x["label"]): x["value"] for x in levels}
-    pc = lambda x: f"{x * 100:+.2f}%"
+    out = {"label": SPREAD_LABEL.get(view.id) or value.get("label") or "spread",
+           "value": -raw if view.id == "tips_vs_nominal" else raw, "note": value.get("how")}
+    f = spread_formula(view, inp, value, levels, min_months) if inp is not None else None
+    if f:
+        out.update(f)
+        out["note"] = f["plain"] + (f". {f['why']['text']}" if f.get("why") else "")
+    return out
+
+
+# ---------------------------------------------------------------------------
+# the spread, worked
+# ---------------------------------------------------------------------------
+
+def _month_obs(s: pd.Series | None, t: pd.Timestamp) -> tuple[float | None, str | None]:
+    """The last observation of a series in t's calendar month, and its date: the
+    number rv.month_end labelled t."""
+    if s is None or s.empty:
+        return None, None
+    s = s.dropna()
+    s = s[(s.index.year == t.year) & (s.index.month == t.month)]
+    if s.empty:
+        return None, None
+    return float(s.iloc[-1]), s.index[-1].date().isoformat()
+
+
+def _tp(x: float, sign: bool = False, d: int = 2) -> str:
+    """A rate as LaTeX, in percent to d decimals."""
+    return (f"{x * 100:+.{d}f}" if sign else f"{x * 100:.{d}f}") + r"\%"
+
+
+def _pp(x: float, sign: bool = False, d: int = 2) -> str:
+    """The same rate, plain."""
+    return (f"{x * 100:+.{d}f}" if sign else f"{x * 100:.{d}f}") + "%"
+
+
+def _closing(a: float, b: float, result: float) -> int:
+    """Decimals for the operands of a - b so the printed subtraction lands on the
+    printed result: two where it does, three where rounding each side to two
+    would leave it a hundredth off (4.48% - 2.46% printed as +2.01%)."""
+    shown = round(result * 100, 2)
+    return 2 if abs(round(a * 100, 2) - round(b * 100, 2) - shown) < 1e-9 else 3
+
+
+def _month(on: str | None) -> str:
+    return pd.Timestamp(on).strftime("%B %Y") if on else "-"
+
+
+def _term(tex: str, plain: str, what: str, value: float | None, unit: str, as_of: str | None,
+          source: str) -> dict:
+    """One symbol of a formula: what it stands for, its value and where it is from.
+    unit is "x" a multiple, "pct" a decimal rate, "num" an index level; a value of
+    None is a model quantity the page does not hold."""
+    return {"tex": tex, "plain": plain, "what": what, "value": value, "unit": unit,
+            "as_of": as_of, "source": source}
+
+
+def _prose(*parts) -> dict:
+    """Running text with mathematics in it, twice from one description: `tex`
+    with $...$ spans for KaTeX (Math.Prose) and `text` for a title or a console.
+    A part is a string of text or a (latex, plain) pair."""
+    tex, text = [], []
+    for p in parts:
+        if isinstance(p, tuple):
+            tex.append(f"${p[0]}$")
+            text.append(p[1])
+        else:
+            tex.append(p)
+            text.append(p)
+    return {"tex": "".join(tex), "text": "".join(text)}
+
+
+def spread_formula(view: View, inp: Inputs, value: dict, levels: list[dict],
+                   min_months: int = 60) -> dict | None:
+    """How a view's spread is calculated, with the numbers that went into it.
+
+    `tex` is the definition, a display line each; `calc` is the same with this
+    month's inputs put in, ending on the number the cell shows; `terms` says what
+    each symbol is, its value, date and source; `why` reconciles the spread with
+    the Level column beside it wherever the two do not simply subtract. The
+    inputs come from the series the value signal ranks, in the month of its
+    latest observation (`as_of`), so the arithmetic closes on the cell to
+    rounding. None where an input is missing: the cell then keeps its note.
+    """
+    if not value.get("as_of"):
+        return None
+    t = pd.Timestamp(value["as_of"])
+    raw = float(value["raw"])
+    lv = {(x["leg"], x["label"]): x for x in levels}
+    since = pd.Timestamp(value["from"]).year if value.get("from") else None
+
     if view.id == "us_eq_vs_tips":
-        cape, tips = lv.get(("long", "CAPE")), lv.get(("short", "real yield"))
-        alt = (f" Against the TIPS real yield in the Level column it is {pc(1 / cape - tips)}: TIPS "
-               f"start in 2003, too short for the z." if cape and tips is not None else "")
-        return {"label": "ECY", "value": raw,
-                "note": "Excess CAPE yield, Shiller: 1/CAPE less the real 10y rate (GS10 less "
-                        "trailing 10y CPI inflation), the measure the value z ranks since 1881." + alt}
-    if view.id == "hy_vs_ig":
+        sh = inp.shiller
+        if not {"cape", "gs10", "cpi"} <= set(sh.columns) or t not in sh.index:
+            return None
+        i = sh.index.get_loc(t)
+        cape, y = float(sh["cape"].iloc[i]), float(sh["gs10"].iloc[i]) / 100.0
+        c1, c0 = float(sh["cpi"].iloc[i]), float(sh["cpi"].shift(120).iloc[i])
+        if not all(np.isfinite([cape, y, c1, c0])) or i < 120:
+            return None
+        on, on0 = sh.index[i].date().isoformat(), sh.index[i - 120].date().isoformat()
+        pi = (c1 / c0) ** 0.1 - 1.0
+        d = _closing(1 / cape, y - pi, raw)
+        tips = lv.get(("short", "real yield"))
+        why = None
+        if tips:
+            r = tips["value"]
+            why = _prose(
+                "Against the TIPS real yield in the Level column the gap would be ",
+                (rf"\frac{{1}}{{{cape:.2f}}} - {_tp(r)} = {_tp(1 / cape - r, True)}",
+                 f"1/{cape:.2f} - {_pp(r)} = {_pp(1 / cape - r, True)}"),
+                f". The z ranks Shiller's real rate instead - the ten-year Treasury yield less "
+                f"trailing ten-year CPI inflation - because it runs from {since}, so today is "
+                f"compared with every month since; TIPS start in 2003. The yield is Shiller's "
+                f"monthly average for {_month(on)}, not today's.")
+        return {
+            "as_of": on,
+            "tex": [r"\mathrm{ECY} = \frac{1}{\mathrm{CAPE}} - \left(y_{10} - \pi_{10}\right)",
+                    r"\pi_{10} = \left(\frac{\mathrm{CPI}_t}{\mathrm{CPI}_{t-120}}\right)^{1/10} - 1"],
+            "calc": [rf"\pi_{{10}} = \left(\frac{{{c1:.2f}}}{{{c0:.2f}}}\right)^{{1/10}} - 1 = {_tp(pi, d=d)}",
+                     rf"\mathrm{{ECY}} = \frac{{1}}{{{cape:.2f}}} - \left({_tp(y)} - {_tp(pi, d=d)}\right) "
+                     rf"= {_tp(1 / cape, d=d)} - {_tp(y - pi, d=d)} = {_tp(raw, True)}"],
+            "plain": f"ECY = 1/CAPE - (y10 - pi10) = 1/{cape:.2f} - ({_pp(y)} - {_pp(pi, d=d)}) "
+                     f"= {_pp(raw, True)}",
+            "terms": [
+                _term(r"\mathrm{CAPE}", "CAPE", "S&P 500 price over ten-year average real earnings",
+                      cape, "x", on, "Shiller"),
+                _term("y_{10}", "y10", "ten-year Treasury yield, monthly average (GS10)", y, "pct",
+                      on, "Shiller"),
+                _term(r"\pi_{10}", "pi10", "trailing ten-year CPI inflation, a year", pi, "pct", on,
+                      "Shiller"),
+                _term(r"\mathrm{CPI}_t", "CPI_t", "consumer prices (CPI-U, not seasonally adjusted)",
+                      c1, "num", on, "Shiller"),
+                _term(r"\mathrm{CPI}_{t-120}", "CPI_t-120", "the same, 120 months earlier", c0, "num",
+                      on0, "Shiller")],
+            "why": why}
+
+    if view.id in ("hy_vs_ig", "em_vs_us_eq"):
+        fa, fb = ("HYG", "LQD") if view.id == "hy_vs_ig" else ("EEM", "SPY")
+        a, on = _month_obs(inp.income.get(fa), t)
+        b, on_b = _month_obs(inp.income.get(fb), t)
+        if a is None or b is None:
+            return None
+        d = _closing(a, b, raw)
+        out = {
+            "as_of": on,
+            "tex": [rf"\Delta DY = DY_{{\mathrm{{{fa}}}}} - DY_{{\mathrm{{{fb}}}}}",
+                    r"DY = \frac{\text{distributions paid over the last 12 months}}{\text{price}}"],
+            "calc": [rf"\Delta DY = {_tp(a, d=d)} - {_tp(b, d=d)} = {_tp(raw, True)}"],
+            "plain": f"DY {fa} - DY {fb} = {_pp(a, d=d)} - {_pp(b, d=d)} = {_pp(raw, True)}",
+            "terms": [_term(rf"DY_{{\mathrm{{{f}}}}}", f"DY {f}",
+                            f"{f}'s distributions over the last twelve months over its price", x,
+                            "pct", d, "fund distributions")
+                      for f, x, d in ((fa, a, on), (fb, b, on_b))],
+        }
+        if view.id == "em_vs_us_eq":
+            out["why"] = _prose(
+                "The gap of the two distribution yields in the Level column. Distribution yields "
+                "stand in for valuation on both legs: the database has no emerging-market P/E for "
+                f"EEM. The z ranks the gap against every month since {since}.")
+            return out
         hy, ig = lv.get(("long", "yield")), lv.get(("short", "yield"))
         ho, io = lv.get(("long", "OAS")), lv.get(("short", "OAS"))
-        alt = (f" The yield gap in the Level column is {pc(hy - ig)}, the OAS gap "
-               f"{round((ho - io) * 1e4)} bp; the OAS history on FRED starts in May 2023, too short for "
-               f"the z." if None not in (hy, ig, ho, io) else "")
-        return {"label": "dist. yield gap", "value": raw,
-                "note": "HYG less LQD trailing 12-month distribution yields, the measure the value "
-                        "z ranks." + alt}
+        ey = _m(inp.levels["hy_ey"])
+        if hy and ig:
+            h, g = hy["value"], ig["value"]
+            oas = (f"; the option-adjusted spreads alone differ by "
+                   f"{round((ho['value'] - io['value']) * 1e4)} bp" if ho and io else "")
+            further = "high yield" if h - a > g - b else "investment grade"
+            moves = "shrinks" if raw < h - g else "widens"
+            out["why"] = _prose(
+                "The Level column shows the effective yields of the ICE BofA indices, ",
+                (f"{_tp(h)} - {_tp(g)} = {_tp(h - g, True)}", f"{_pp(h)} - {_pp(g)} = {_pp(h - g, True)}"),
+                f"{oas}. They are what the index bonds yield at today's prices, and they set the 10y "
+                f"excess column. A distribution yield is the coupons the fund paid over the last "
+                f"twelve months, after its fee, over today's price: it trails moves in yields and "
+                f"leaves out the pull to par of bonds priced below it, which the effective yield "
+                f"counts. Both legs sit below their index yields - HYG {_pp(a)} against {_pp(h)}, "
+                f"LQD {_pp(b)} against {_pp(g)} - and as {further} falls further short, the gap "
+                f"{moves} from {_pp(h - g)} to {_pp(raw)}. The z ranks the "
+                f"distribution yields because FRED's effective yields begin in "
+                f"{ey.index[0]:%B %Y}, {ey.size} months against the {min_months} the z needs; the "
+                f"distribution yields go back to {_month(value.get('from'))}."
+                if not ey.empty else ".")
+        return out
+
     if view.id in ("eu_vs_us_eq", "jp_vs_us_eq"):
-        return {"label": "EY gap", "value": raw,
-                "note": "Earnings-yield gap: 1/CAPE of the long leg less 1/CAPE of the US, both "
-                        "Barclays - the two CAPEs in the Level column, as yields."}
-    if view.id == "em_vs_us_eq":
-        return {"label": "yield gap", "value": raw,
-                "note": "EEM less SPY trailing distribution yields: the gap of the two yields in the "
-                        "Level column."}
+        region = "Europe" if view.id == "eu_vs_us_eq" else "Japan"
+        a, on = _month_obs(inp.cape.get(region), t)
+        b, _ = _month_obs(_us_cape(inp), t)
+        if a is None or b is None:
+            return None
+        d = _closing(1 / a, 1 / b, raw)
+        parts = [f"Both CAPEs at {_month(on)}, the last month Barclays has for {region}"]
+        us_now = lv.get(("short", "CAPE"))
+        if us_now and us_now.get("as_of") != on:
+            parts.append(f"; the US CAPE in the Level column is the latest, {us_now['value']:.2f} "
+                         f"for {_month(us_now['as_of'])}")
+        parts.append(". The US side is Shiller's S&P 500 CAPE, as on the US equities vs TIPS row "
+                     "and in the ten-year forecasts.")
+        if value.get("z") is None:
+            parts.append(f" Barclays' file ends more than two months before prices, so the value "
+                         f"signal is left out of this month's score.")
+        return {
+            "as_of": on,
+            "tex": [rf"\text{{EY gap}} = \frac{{1}}{{\mathrm{{CAPE}}_{{\text{{{region}}}}}}} "
+                    r"- \frac{1}{\mathrm{CAPE}_{\text{US}}}"],
+            "calc": [rf"\text{{EY gap}} = \frac{{1}}{{{a:.2f}}} - \frac{{1}}{{{b:.2f}}} "
+                     rf"= {_tp(1 / a, d=d)} - {_tp(1 / b, d=d)} = {_tp(raw, True)}"],
+            "plain": f"EY gap = 1/CAPE {region} - 1/CAPE US = 1/{a:.2f} - 1/{b:.2f} = {_pp(raw, True)}",
+            "terms": [
+                _term(rf"\mathrm{{CAPE}}_{{\text{{{region}}}}}", f"CAPE {region}",
+                      f"{region}: price over ten-year average real earnings", a, "x", on,
+                      f"Barclays, {region}"),
+                _term(r"\mathrm{CAPE}_{\text{US}}", "CAPE US",
+                      "S&P 500: price over ten-year average real earnings", b, "x", on, "Shiller")],
+            "why": _prose(*parts)}
+
     if view.id == "tips_vs_nominal":
-        return {"label": "breakeven", "value": -raw,
-                "note": "10y breakeven, the nominal less the real yield. The value z is of its "
-                        "negative: a high breakeven makes TIPS dear against nominals."}
+        be, on = _month_obs(inp.levels["t10yie"], t)
+        pair = pd.concat({"y": inp.levels["dgs10"], "r": inp.levels["dfii10"]}, axis=1).dropna()
+        if be is None or pair.empty:
+            return None
+        pair = pair[pair.index <= pd.Timestamp(on)]
+        if pair.empty:
+            return None
+        y, r = float(pair["y"].iloc[-1]), float(pair["r"].iloc[-1])
+        on_pair = pair.index[-1].date().isoformat()
+        if on_pair == on:
+            calc = [rf"\pi^{{\mathrm{{BE}}}}_{{10}} = {_tp(y)} - {_tp(r)} = {_tp(be)}"]
+            lag = ""
+        else:
+            calc = [rf"\pi^{{\mathrm{{BE}}}}_{{10}} = {_tp(be)} \quad \text{{(T10YIE, {on})}}",
+                    rf"y_{{10}} - r_{{10}} = {_tp(y)} - {_tp(r)} = {_tp(y - r)} \quad \text{{({on_pair})}}"]
+            lag = (f"; its {on} print is newer than the last pair of yields stored, from "
+                   f"{on_pair}")
+        ief = lv.get(("short", "yield"))
+        z = value.get("z")
+        return {
+            "as_of": on,
+            "tex": [r"\pi^{\mathrm{BE}}_{10} = y_{10} - r_{10}",
+                    r"z_{\text{value}} = z\!\left(-\pi^{\mathrm{BE}}_{10}\right)"],
+            "calc": calc,
+            "plain": f"breakeven = y10 - r10 = {_pp(be)}",
+            "terms": [
+                _term(r"\pi^{\mathrm{BE}}_{10}", "BE10", "ten-year breakeven inflation (T10YIE)", be,
+                      "pct", on, "FRED"),
+                _term("y_{10}", "y10", "ten-year Treasury yield (DGS10)", y, "pct", on_pair, "FRED"),
+                _term("r_{10}", "r10", "ten-year TIPS real yield (DFII10)", r, "pct", on_pair, "FRED")],
+            "why": _prose(
+                f"FRED publishes the breakeven as the ten-year Treasury yield less the ten-year TIPS "
+                f"yield{lag}.",
+                (f" The IEF yield in the Level column is the curve at {BOND_MATURITY['IEF']:g} years, "
+                 f"{_pp(ief['value'])}, not the ten-year {_pp(y)}." if ief else ""),
+                " The value z is of minus the breakeven: a high breakeven makes TIPS dear against "
+                "nominals" + (f", so {_pp(be)} gives a value z of {z:+.2f}." if z is not None else "."))}
+
     if view.id == "duration":
+        tp, on = _month_obs(inp.levels["acm_tp"], t)
+        if tp is None:
+            return None
         y, c = lv.get(("long", "yield")), lv.get(("short", "cash"))
-        alt = (f" The 8.5y yield over cash in the Level column is {pc(y - c)}; that gap is the "
-               f"carry signal's, not the value signal's." if y is not None and c is not None else "")
-        return {"label": "term premium", "value": raw,
-                "note": "ACM 10y term premium: the yield in excess of the short rates expected over "
-                        "the bond's life, the measure the value z ranks." + alt}
-    return {"label": value.get("label") or "spread", "value": raw, "note": value.get("how")}
+        carry = ([" The Level column's yield over cash, ",
+                  (f"{_tp(y['value'])} - {_tp(c['value'])} = {_tp(y['value'] - c['value'], True)}",
+                   f"{_pp(y['value'])} - {_pp(c['value'])} = {_pp(y['value'] - c['value'], True)}"),
+                  ", is the curve's carry before roll-down: the carry signal's input with the "
+                  "roll-down added, not this one."] if y and c else [])
+        return {
+            "as_of": on,
+            "tex": [r"TP_{10} = y_{10} - \bar{r}^{\,e}_{10}"],
+            "calc": [rf"TP_{{10}} = {_tp(tp, True)} \quad \text{{(ACM, {on})}}"],
+            "plain": f"TP10 = y10 - expected average short rate = {_pp(tp, True)}",
+            "terms": [
+                _term("TP_{10}", "TP10", "ten-year term premium", tp, "pct", on,
+                      "New York Fed (ACM)"),
+                _term("y_{10}", "y10", "ten-year zero-coupon yield, as the model fits it", None,
+                      "pct", None, "ACM model"),
+                _term(r"\bar{r}^{\,e}_{10}", "r_e", "average short rate expected over the next ten "
+                      "years", None, "pct", None, "ACM model")],
+            "why": _prose(
+                "A model estimate the New York Fed publishes (Adrian, Crump and Moench): an affine "
+                "term-structure model fitted to the whole Treasury curve splits the ten-year yield "
+                "into the short rates expected over ten years and the premium for holding duration. "
+                "It cannot be rebuilt from two quotes.", *carry)}
+
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -887,7 +1157,8 @@ def run(assumptions: Assumptions | dict | None = None,
     cpi3, cpi_on = _latest(_cpi_3m(inp.shiller))
     for v in views:
         v["levels"] = view_levels(BY_ID[v["id"]], inp)
-        v["spread"] = view_spread(BY_ID[v["id"]], v["signals"].get("value"), v["levels"])
+        v["spread"] = view_spread(BY_ID[v["id"]], v["signals"].get("value"), v["levels"], inp,
+                                  a.min_history_months)
         if v["id"] == "us_eq_vs_tips":
             v["detail"] = us_detail
         elif v["id"] == "tips_vs_nominal":
