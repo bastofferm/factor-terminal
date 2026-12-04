@@ -20,7 +20,7 @@ import { useEffect, useMemo, useState } from "react";
 import { MetricCard, MetricStrip } from "@/components/MetricCard";
 import { ChartSkeleton, Panel } from "@/components/Chart";
 import {
-  RelativeValueRun, RvDefaults, RvJob, RvSummary, RvSummaryJob, api, pct,
+  RelativeValueRun, RvDefaults, RvJob, RvStory, RvStoryJob, RvSummary, RvSummaryJob, api, pct,
 } from "@/lib/api";
 import { usePublishSnapshot } from "@/lib/chat-context";
 import { RV_METRICS as M } from "@/lib/relativeValueMetrics";
@@ -28,6 +28,7 @@ import { LicenceNotes } from "@/components/returns/shared";
 import {
   ClassesTable, CreditPanel, MacroPanel, Scorecard, SummaryPanel, fz, regimeOf, regimeShort,
 } from "@/components/returns/RelativeValue";
+import { StoryReader } from "@/components/returns/RvStory";
 
 function differing(a: Record<string, any>, b: Record<string, any>): string[] {
   return Object.keys(a).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b?.[k]));
@@ -46,6 +47,15 @@ export default function RelativeValuePage() {
   const [sumJob, setSumJob] = useState<RvSummaryJob | null>(null);
   const [sumError, setSumError] = useState<string | null>(null);
   const [unverified, setUnverified] = useState<string[]>([]);
+
+  // The AI story: opened from the header, read from storage when one exists,
+  // written by DeepSeek (a job to poll) when none does.
+  const [storyOpen, setStoryOpen] = useState(false);
+  const [story, setStory] = useState<RvStory | null>(null);
+  const [storyJob, setStoryJob] = useState<RvStoryJob | null>(null);
+  const [storyLoading, setStoryLoading] = useState(false);
+  const [storyError, setStoryError] = useState<string | null>(null);
+  const [storyUnverified, setStoryUnverified] = useState<string[]>([]);
 
   useEffect(() => {
     Promise.all([api.rvDefaults(), api.rvLatest()])
@@ -88,6 +98,9 @@ export default function RelativeValuePage() {
           setSummary(null);
           setSumError(null);
           setUnverified([]);
+          setStory(null);
+          setStoryError(null);
+          setStoryUnverified([]);
         }
         if (j.status === "failed") setError(j.error);
       } catch (e: any) {
@@ -130,6 +143,57 @@ export default function RelativeValuePage() {
     return () => clearTimeout(t);
   }, [sumJob]);
 
+  const writeStory = async (force: boolean) => {
+    setStoryError(null);
+    setStoryUnverified([]);
+    try {
+      const r = await api.rvStory(result?.run_id ?? null, force);
+      if (r.story) setStory(r.story);
+      else if (r.job_id) setStoryJob({ job_id: r.job_id, status: "running", elapsed: 0, messages: [],
+                                       result: null, error: null });
+    } catch (e: any) {
+      setStoryError(String(e.message ?? e));
+    }
+  };
+
+  const openStory = async () => {
+    setStoryOpen(true);
+    if (storyJob?.status === "running" || (story && story.run_id === result?.run_id)) return;
+    setStoryLoading(true);
+    setStoryError(null);
+    try {
+      const stored = await api.rvStoryLatest(result?.run_id ?? null);
+      if (stored) setStory(stored);
+      else if (defaults?.summary.configured) await writeStory(false);
+    } catch (e: any) {
+      setStoryError(String(e.message ?? e));
+    } finally {
+      setStoryLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!storyJob || storyJob.status !== "running") return;
+    const t = setTimeout(async () => {
+      try {
+        const j = await api.rvStoryGet(storyJob.job_id);
+        setStoryJob(j);
+        if (j.status === "succeeded" && j.result && "content" in j.result) setStory(j.result);
+        if (j.status === "failed") {
+          setStoryError(j.error);
+          setStoryUnverified(j.result && "unverified" in j.result ? j.result.unverified : []);
+        }
+      } catch (e: any) {
+        setStoryError(String(e.message ?? e));
+        setStoryJob(null);
+      }
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [storyJob]);
+
+  const viewLabels = useMemo(() => Object.fromEntries((result?.views ?? []).map((v) => [v.id, v.label])),
+                             [result]);
+
   const reads = useMemo(() => Object.fromEntries((summary?.content.views ?? []).map((v) => [v.id, v.read])),
                         [summary]);
 
@@ -166,10 +230,24 @@ export default function RelativeValuePage() {
             {result.forecast_run && <> · anchor: forecast run {result.forecast_run.run_id} of {result.forecast_run.as_of}</>}</>}
           {!result && !loading && " · no run yet"}
         </span>
-        <button className="btn ml-auto min-w-[150px]" onClick={run} disabled={running || !defaults}>
-          {running ? `Scoring… ${Math.round(job!.elapsed)}s` : stale ? "Re-run with changes" : "Run scores"}
-        </button>
+        <div className="ml-auto flex items-center gap-2">
+          <button className="btn-ghost min-w-[110px] py-1.5 font-medium" onClick={openStory}
+                  disabled={!result || running}
+                  title="A macro story around the most pronounced signals of the stored run, with its portfolio implications">
+            {storyJob?.status === "running" ? `AI story… ${Math.round(storyJob.elapsed)}s` : "AI story"}
+          </button>
+          <button className="btn min-w-[150px]" onClick={run} disabled={running || !defaults}>
+            {running ? `Scoring… ${Math.round(job!.elapsed)}s` : stale ? "Re-run with changes" : "Run scores"}
+          </button>
+        </div>
       </div>
+
+      <StoryReader open={storyOpen} onClose={() => setStoryOpen(false)} story={story} loading={storyLoading}
+                   busy={storyJob?.status === "running" ? { elapsed: storyJob.elapsed } : null}
+                   error={storyError} unverified={storyUnverified}
+                   configured={!!defaults?.summary.configured} model={defaults?.summary.model ?? ""}
+                   onRegenerate={() => writeStory(!!story)} viewLabels={viewLabels}
+                   caveats={result?.caveats ?? []} />
 
       {error && <div className="rounded border border-fail/30 bg-fail/5 p-3 text-[12px] text-fail">{error}</div>}
       {running && job!.messages.length > 0 && (
