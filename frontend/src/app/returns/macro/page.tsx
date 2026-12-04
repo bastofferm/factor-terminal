@@ -233,7 +233,7 @@ export default function MacroPageView() {
                           onSelect={(id) => setPick((p) => (p ? { ...p, variable: id } : p))} />
 
           <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-            <RegimePath history={history} regime={regime} />
+            <RegimePath history={history} region={region} regime={regime} />
             <ScorecardNow page={page} history={history} pick={pick}
                           onPick={(view, signal) => setPick((p) => (p ? { ...p, view, signal } : p))} />
           </div>

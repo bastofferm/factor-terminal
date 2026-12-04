@@ -173,6 +173,7 @@ MACRO_LEVELS: list[tuple[str, str, str]] = [
     ("FRED:INDPRO",   "Industrial production, seasonally adjusted (Macro page)", "index"),
     ("FRED:PAYEMS",   "Nonfarm payrolls, thousands, seasonally adjusted (Macro page)", "index"),
     ("FRED:UNRATE",   "Unemployment rate, seasonally adjusted (Macro page)", "percent"),
+    ("FRED:GDPC1",    "Real GDP, chained dollars, quarterly, SAAR (Macro page)", "index"),
     # Euro area
     ("FRED:CP0000EZCCM086NEST", "Euro area HICP, all items, changing composition (Macro page)", "index"),
     ("FRED:00XEFDEZCCM086NEST", "Euro area HICP excl. energy, food, alcohol, tobacco (Macro page)", "index"),
@@ -185,6 +186,7 @@ MACRO_LEVELS: list[tuple[str, str, str]] = [
     ("BOJ:CGPI_ALL", "Japan corporate goods price index (Macro page, warehouse)", "index"),
     ("FRED:LRHUTTTTJPM156S", "Japan unemployment rate, seasonally adjusted (Macro page)", "percent"),
     ("FRED:JPNPRINTO01GYSAM", "Japan industrial production, y/y (Macro page)", "percent"),
+    ("FRED:JPNRGDPEXP", "Japan real GDP, chained yen, quarterly, SA (Macro page)", "index"),
     ("CAO_JP:CI_COIN", "Japan coincident composite index (Macro page, warehouse)", "index"),
     # The warehouse names these two the other way round: CONS_CONF holds the
     # Cabinet Office index (21.9 in April 2020), CONS_CONF_RAW something else.
