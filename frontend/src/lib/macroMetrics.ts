@@ -44,13 +44,19 @@ export const MACRO_METRICS: Record<string, Metric> = {
         + "where the signal stands and what it has moved with.",
   },
   regime_path: {
-    title: "Growth and inflation momentum",
-    what: "The two macro inputs every view's macro signal is built from, month by month.",
-    how: "Growth: minus the three-month change in the Chicago Fed NFCI (first releases). Inflation: "
-       + "the three-month change in the 10y breakeven. Each a z against its own history up to that "
-       + "month. Inside the regime band an axis counts as steady.",
-    read: "Momentum, not level: the top-left corner is inflation expectations rising while financial "
-        + "conditions tighten, not high inflation in a recession. The growth axis reads financial "
-        + "conditions, which is why the activity index and payrolls sit beside it on this page.",
+    title: "Growth and inflation on four quadrants",
+    what: "The selected region's real GDP growth against its consumer-price inflation, month by "
+        + "month: the United States (BEA GDP, CPI), the euro area (Eurostat GDP, HICP) and Japan "
+        + "(Cabinet Office GDP, CPI). Emerging markets have no current consumer-price series.",
+    how: "Both are twelve-month changes; quarterly GDP is held through its quarter. Momentum is "
+       + "each one's change over three months, level is each as it stands. The z-score is each "
+       + "axis against its average and standard deviation since 2000; the actual scale shows the "
+       + "same points in percent or percentage points, crossed at those averages. The dashed box "
+       + "is the regime band (±0.5 sd by default): inside it an axis names no direction.",
+    formula: String.raw`z_t = \frac{x_t - \bar{x}}{s_x}, \qquad x_t = g_t - g_{t-3} \text{ (momentum) or } g_t \text{ (level)}`,
+    read: "Momentum asks which way the economy is moving, level where it stands against its own "
+        + "past. The z uses the whole history, so it is a description, not a signal known at the "
+        + "time; the scorecard's macro signal is a different measure - minus the NFCI's "
+        + "three-month change and the breakeven's - and is on the Relative Value page.",
   },
 };

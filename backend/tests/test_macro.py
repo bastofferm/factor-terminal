@@ -227,6 +227,25 @@ def test_regional_variables_from_their_own_inputs():
     assert out["em_cape"][1].index[0] == months[60]                       # only once all six exist
 
 
+def test_real_gdp_leads_growth_in_every_region_it_exists():
+    """The regime map reads real GDP against prices in each region, so GDP is
+    each region's growth headline, built the same way from a quarterly level."""
+    quarters = pd.date_range("2000-01-01", "2012-10-01", freq="QS")
+    level = pd.Series(100 * 1.02 ** (np.arange(len(quarters)) / 4), quarters)
+    out = {v.id: (v, s) for v, s in mh.variables({"us_gdp": level, "jp_gdp": level}, None, {}, {})}
+    for vid, region in (("gdp_yoy", "us"), ("jp_gdp_yoy", "jp")):
+        v, s = out[vid]
+        assert v.region == region and v.theme == "growth" and v.unit == "pct"
+        assert s.iloc[-1] == pytest.approx(0.02, rel=1e-9)               # 2% a year, quarter on quarter
+        assert s.loc["2012-07-31"] == s.loc["2012-09-30"]                 # held through the quarter
+        assert s.index[-1] == pd.Timestamp("2012-12-31")                  # the latest quarter too
+    first = {}
+    for v in mh._var_list(True):
+        if v.theme == "growth":
+            first.setdefault(v.region, v.id)
+    assert first == {"us": "gdp_yoy", "eu": "eu_gdp_yoy", "jp": "jp_gdp_yoy", "em": "em_gdp_yoy"}
+
+
 def test_cpi_falls_back_to_shiller_and_says_so():
     months = pd.date_range("1990-01-31", "2005-12-31", freq="ME")
     sh = pd.DataFrame({"cpi": 100 * 1.03 ** (np.arange(len(months)) / 12),

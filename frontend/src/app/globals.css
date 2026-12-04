@@ -104,7 +104,7 @@ html, body {
   /* Named rather than left to the blanket rule below: an infinite animation at
      0.01ms is a loop that never rests, and `both` fill on a zero-length run is
      a race with the paint. Switched off outright, each lands on its end state. */
-  .rise, .sweep, .pulse, .apt-a, .apt-b, .rv-dot { animation: none; }
+  .rise, .sweep, .pulse, .apt-a, .apt-b, .rv-dot, .chip-flip { animation: none; }
   .rv-ping { animation: none; opacity: 0; }
   /* The sheen is a pass of light and nothing else, so it simply does not
      happen. The marks are different and the difference matters: their resting
@@ -135,6 +135,20 @@ html, body {
 @keyframes rise {
   from { opacity: 0; transform: translateY(6px); }
   to   { opacity: 1; transform: none; }
+}
+
+/* The overview's chips: each new reading turns in about the chip's horizontal
+   axis, as a card would, and lands flat. Staggered per chip by an inline delay;
+   `both` keeps the new reading edge-on, unseen, until its turn. */
+.chip-flip {
+  animation: chip-flip 0.62s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  transform-origin: 50% 50%;
+  backface-visibility: hidden;
+}
+@keyframes chip-flip {
+  0%   { opacity: 0; transform: rotateX(-88deg); }
+  55%  { opacity: 1; }
+  100% { opacity: 1; transform: rotateX(0deg); }
 }
 
 /* A span that draws itself across its own history. */

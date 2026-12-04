@@ -23,8 +23,9 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
-  Glyph, GlyphName, INK, Masthead, SERIF, Watermark,
+  Glyph, GlyphName, Masthead, SERIF, Watermark, useReducedMotion,
 } from "@/components/landing/Landing";
+import { fmtChange, fmtLevel, monthLabel } from "@/components/returns/Macro";
 import { fz, regimeShort } from "@/components/returns/RelativeValue";
 import { FactorMeta, Overview, api, num, pct } from "@/lib/api";
 import { useChat, usePublishSnapshot } from "@/lib/chat-context";
@@ -82,8 +83,7 @@ export default function TerminalOverview() {
     <div className="space-y-4">
       <Masthead
         label="Multi-asset research terminal"
-        title={<>Risk, expected returns and relative value,<br className="hidden sm:inline" /> from series
-          you can open and check</>}
+        title="Risk, expected returns and relative value"
         live={reached === null ? null : health?.status === "ok"}
         asOf={health?.as_of}
         watermark={<TerminalMath />}
@@ -154,38 +154,164 @@ function TerminalMath() {
   );
 }
 
-// --- today, in one line ---------------------------------------------------------------
+// --- today, in five chips ---------------------------------------------------------------
 
-function Today({ health, ov, span }: { health: Health | null; ov: Overview | null; span: Span }) {
+/** One reading a chip shows: what it is, the figure, and a line of context. */
+interface Fact { label: string; value: string; hint?: string }
+
+type ForecastClass = NonNullable<Overview["forecast"]>["classes"][number];
+
+/** A chip per section, each with the readings it turns through. */
+interface ChipSpec { section: string; href: string; facts: Fact[] }
+
+const FLIP_MS = 10_000;
+
+function signed(x: number | null | undefined, digits = 1): string {
+  if (x === null || x === undefined || !isFinite(x)) return "—";
+  const s = Math.abs(x * 100).toFixed(digits);
+  return `${x > 0 ? "+" : x < 0 ? "−" : ""}${s}%`;
+}
+
+function todayChips(health: Health | null, ov: Overview | null, span: Span): ChipSpec[] {
+  const d = ov?.data;
   const f = ov?.forecast ?? null;
   const rv = ov?.relative_value ?? null;
-  const us = f?.classes.find((c) => c.key === "us_equity");
-  const strongest = rv?.views.filter((v) => v.score !== null)
-    .sort((a, b) => Math.abs(b.score!) - Math.abs(a.score!))[0];
-  const cpi = rv?.macro.find((m) => m.id === "cpi_yoy");
-  const items: [string, React.ReactNode, string | undefined][] = [
-    ["Data to", ov?.as_of ?? health?.as_of ?? "—",
-     ov ? `${ov.data.live_inputs} live inputs, ${ov.data.behind} behind` : undefined],
-    ["Risk model", health ? `${health.active_factors} factors` : "—",
-     span.years ? `${num(span.years, 1)} years of daily history` : undefined],
-    ["US equities, 10y", us ? pct(us.expected, 1) : "—",
-     us && f ? `a year; cash ${pct(f.cash, 1)}` : undefined],
-    ["Growth / inflation", rv ? regimeShort(rv.regime) : "—",
-     cpi?.now ? `CPI ${pct(cpi.now.value, 1)} y/y` : undefined],
-    ["Strongest view", strongest ? fz(strongest.score) : "—",
-     strongest ? `${strongest.label}` : undefined],
+  const agent = ov?.agent;
+
+  const data: Fact[] = [
+    { label: "Data to", value: ov?.as_of ?? health?.as_of ?? "—",
+      hint: d ? `${d.live_inputs} live inputs, ${d.behind} behind` : undefined },
   ];
+  if (d) {
+    data.push({ label: "Level series", value: `${d.level_series}`, hint: `${d.macro_series} of them macro releases` });
+    if (d.last_run) {
+      data.push({ label: "Last refresh", value: d.last_run.status,
+                  hint: `${d.last_run.job.replace(/_/g, " ")}, ${d.last_run.started_at.slice(0, 10)}` });
+    }
+  }
+
+  const risk: Fact[] = [
+    { label: "Risk model", value: health ? `${health.active_factors} factors` : "—",
+      hint: span.years ? `${num(span.years, 1)} years of daily history` : undefined },
+  ];
+  if (span.first) risk.push({ label: "History from", value: span.first.slice(0, 4), hint: `daily, to ${span.last}` });
+  risk.push({ label: "Structure", value: "nine blocks", hint: "residualised down a hierarchy, one covariance" });
+  if (agent) {
+    risk.push({ label: "Model agent", value: `${agent.runs} runs`,
+               hint: `on ${agent.securities} securities, ${agent.passed} passed held-out` });
+  }
+
+  const fc: Fact[] = [];
+  if (f) {
+    const byKey = (k: string) => f.classes.find((c) => c.key === k);
+    const ranked = [...f.classes].sort((a, b) => b.expected - a.expected);
+    const band = (c: ForecastClass) =>
+      c.p5 !== null && c.p95 !== null ? `a year; 90% band ${pct(c.p5, 1)} to ${pct(c.p95, 1)}` : "a year";
+    const us = byKey("us_equity");
+    if (us) fc.push({ label: "US equities, 10y", value: pct(us.expected, 1), hint: `a year; cash ${pct(f.cash, 1)}` });
+    const top = ranked[0], low = ranked[ranked.length - 1];
+    if (top) fc.push({ label: `Highest, 10y`, value: pct(top.expected, 1), hint: `${top.label}, ${band(top)}` });
+    if (low && low !== top) fc.push({ label: `Lowest, 10y`, value: pct(low.expected, 1), hint: `${low.label}, ${band(low)}` });
+    fc.push({ label: "Cash, 10y", value: pct(f.cash, 1),
+              hint: f.inflation ? `inflation ${pct(f.inflation.value, 1)} a year` : "a year" });
+    fc.push({ label: "Classes forecast", value: `${f.classes.length}`, hint: `ten-year building blocks, ${f.as_of}` });
+  }
+  if (!fc.length) fc.push({ label: "US equities, 10y", value: "—" });
+
+  const macro: Fact[] = [];
+  if (rv) {
+    const cpi = rv.macro.find((m) => m.id === "cpi_yoy");
+    macro.push({ label: "Growth / inflation", value: regimeShort(rv.regime),
+                 hint: cpi?.now ? `CPI ${pct(cpi.now.value, 1)} y/y` : "the scorecard's macro regime" });
+    for (const m of rv.macro) {
+      if (!m.now) continue;
+      macro.push({ label: m.label, value: fmtLevel(m.now.value, m),
+                   hint: `${fmtChange(m.now.chg_12m, m)} in 12M · ${monthLabel(m.now.as_of)}` });
+    }
+  } else {
+    macro.push({ label: "Growth / inflation", value: "—" });
+  }
+
+  const views: Fact[] = [];
+  if (rv) {
+    const scored = rv.views.filter((v) => v.score !== null)
+      .sort((a, b) => Math.abs(b.score!) - Math.abs(a.score!));
+    scored.slice(0, 5).forEach((v, i) => views.push({
+      label: i === 0 ? "Strongest view" : `View, #${i + 1} by size`, value: fz(v.score),
+      hint: `${v.label} · ${v.stance}` }));
+    views.push({ label: "To act on", value: `${rv.views.filter((v) => v.act).length} of ${rv.views.length}`,
+                 hint: "outside the no-trade band this month" });
+    if (rv.te_total !== null) {
+      views.push({ label: "Tracking error", value: pct(rv.te_total, 2), hint: "of the scorecard's tilts together" });
+    }
+  }
+  if (!views.length) views.push({ label: "Strongest view", value: "—" });
+
+  return [
+    { section: "Data", href: "/health", facts: data },
+    { section: "Factor risk", href: "/factor-risk", facts: risk },
+    { section: "Ten-year forecasts", href: "/returns", facts: fc },
+    { section: "Macro", href: "/returns/macro", facts: macro },
+    { section: "Relative value", href: "/returns/relative", facts: views },
+  ];
+}
+
+/**
+ * The latest stored runs in five chips, one per section. Every ten seconds each
+ * chip flips to its next reading, one after the other, so the strip shows more
+ * than five numbers without growing. Pointing at it, or focusing a chip, holds
+ * it still; a reader who asked for less motion gets the readings without the
+ * flip. Each chip opens its section.
+ */
+function Today({ health, ov, span }: { health: Health | null; ov: Overview | null; span: Span }) {
+  const chips = useMemo(() => todayChips(health, ov, span), [health, ov, span]);
+  const [tick, setTick] = useState(0);
+  const [held, setHeld] = useState(false);
+  const calm = useReducedMotion();
+
+  useEffect(() => {
+    if (held) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") setTick((t) => t + 1);
+    }, FLIP_MS);
+    return () => window.clearInterval(id);
+  }, [held]);
+
   return (
-    <div>
+    <div onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)}
+         onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}>
       <div className="mb-2 text-[12.5px] text-navy"><b className="font-semibold">Today</b>, from the latest stored runs</div>
-      <div className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 lg:grid-cols-5">
-        {items.map(([label, value, hint], i) => (
-          <div key={label} className="rise min-w-0" style={{ animationDelay: `${340 + i * 50}ms` }}>
-            <div className="text-2xs uppercase tracking-label" style={{ color: INK }}>{label}</div>
-            <div className="truncate text-[17px] font-semibold tabular-nums text-navy">{value}</div>
-            {hint && <div className="truncate text-[10.5px]" style={{ color: INK }} title={hint}>{hint}</div>}
-          </div>
-        ))}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+        {chips.map((c, i) => {
+          const k = tick % c.facts.length;
+          const fact = c.facts[k];
+          return (
+            <Link key={c.section} href={c.href}
+                  className="rise group block min-w-0 rounded-lg border border-[#C9CED6] bg-[#DCDFE5] px-3.5 py-2.5
+                             text-[#1F3A5F] shadow-[inset_0_1px_0_rgba(255,255,255,0.55)] transition-colors
+                             [perspective:700px] hover:border-navy3 hover:bg-[#D3D7DF]"
+                  style={{ animationDelay: `${340 + i * 50}ms` }}>
+              <div key={tick} className={calm || tick === 0 ? "" : "chip-flip"}
+                   style={{ animationDelay: `${i * 110}ms` }}>
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="truncate text-2xs font-medium uppercase tracking-label text-[#3C5A80]">
+                    {fact.label}</div>
+                  {c.facts.length > 1 && (
+                    <div aria-hidden="true" className="flex shrink-0 gap-[3px]">
+                      {c.facts.map((_, j) => (
+                        <span key={j} className={"h-[4px] w-[4px] rounded-full "
+                          + (j === k ? "bg-[#1F3A5F]" : "bg-[#1F3A5F]/25")} />
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="mt-0.5 truncate text-[17px] font-semibold tabular-nums">{fact.value}</div>
+                <div className="truncate text-[10.5px] text-[#3C5A80]" title={fact.hint}>
+                  {fact.hint ?? c.section}</div>
+              </div>
+            </Link>
+          );
+        })}
       </div>
     </div>
   );
