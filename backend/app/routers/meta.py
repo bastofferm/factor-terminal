@@ -229,7 +229,7 @@ def _jsonb(x):
 
 # The macro reads the landing pages quote, in this order: one per theme of the
 # Macro page, the ones a reader would ask about first.
-OVERVIEW_MACRO = ("cpi_yoy", "cfnai", "nfci", "ust_10y", "curve_10y3m", "cape", "vix")
+OVERVIEW_MACRO = ("cpi_yoy", "gdp_yoy", "cfnai", "nfci", "ust_10y", "curve_10y3m", "cape", "vix")
 
 
 @router.get("/overview")

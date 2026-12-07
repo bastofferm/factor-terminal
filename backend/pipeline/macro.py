@@ -59,6 +59,7 @@ SERIES: dict[str, tuple[str, bool]] = {
     "cpi": ("FRED:CPIAUCSL", False), "core_cpi": ("FRED:CPILFESL", False),
     "cfnai": ("FRED:CFNAIMA3", False), "indpro": ("FRED:INDPRO", False),
     "payems": ("FRED:PAYEMS", False), "unrate": ("FRED:UNRATE", True),
+    "us_gdp": ("FRED:GDPC1", False),
     # Euro area
     "ea_hicp": ("FRED:CP0000EZCCM086NEST", False),
     "ea_core_hicp": ("FRED:00XEFDEZCCM086NEST", False),
@@ -73,6 +74,7 @@ SERIES: dict[str, tuple[str, bool]] = {
     "jp_cgpi": ("BOJ:CGPI_ALL", False),
     "jp_unrate": ("FRED:LRHUTTTTJPM156S", True),
     "jp_ip_yoy": ("FRED:JPNPRINTO01GYSAM", True),
+    "jp_gdp": ("FRED:JPNRGDPEXP", False),
     "jp_ci": ("CAO_JP:CI_COIN", False),
     "jp_conf": ("CAO_JP:CONS_CONF", False),
     "jp_fsi": ("COMPUTE:JP_FSI", False),
@@ -148,6 +150,10 @@ def _var_list(fred_cpi: bool) -> list[Var]:
             "this run's macro signal", "Three-month change in the 10y breakeven, z-scored against "
             "its history: the inflation input to every view's macro signal.",
             reading="positive: inflation expectations rising"),
+        # Real GDP leads each region's growth theme, as it does for the euro area
+        # and EM, so the regime chart reads the same measure in every region.
+        Var("gdp_yoy", "us", "growth", "Real GDP, y/y", "GDP y/y", "pct", "BEA (FRED GDPC1)",
+            "Quarterly real GDP against the same quarter a year earlier, held through the quarter."),
         Var("cfnai", "us", "growth", "Chicago Fed activity index, 3m avg", "CFNAI", "index",
             "Chicago Fed (FRED CFNAIMA3)", "85 monthly indicators of production, employment, "
             "consumption and sales in one index.",
@@ -246,6 +252,9 @@ def _var_list(fred_cpi: bool) -> list[Var]:
             "Twelve-month change in CPI excluding fresh food and energy (the BOJ's 'core-core')."),
         Var("jp_cgpi_yoy", "jp", "inflation", "Corporate goods prices, y/y", "CGPI y/y", "pct",
             "Bank of Japan" + warehouse, "Twelve-month change in the BOJ's producer price index."),
+        Var("jp_gdp_yoy", "jp", "growth", "Real GDP, y/y", "GDP y/y", "pct",
+            "Cabinet Office (FRED JPNRGDPEXP)",
+            "Quarterly real GDP against the same quarter a year earlier, held through the quarter."),
         Var("jp_ip_yoy", "jp", "growth", "Industrial production, y/y", "Ind. prod.", "pct",
             "OECD (FRED JPNPRINTO01GYSAM)", "Industrial output against the same month a year earlier."),
         Var("jp_unrate", "jp", "growth", "Unemployment rate", "Unemployment", "pct",
@@ -326,8 +335,15 @@ def _step(s: pd.Series | None, today: pd.Timestamp | None = None) -> pd.Series:
 
 
 def _quarterly(s: pd.Series) -> pd.Series:
-    """A quarterly reading held for the two months after it, so it draws as a line."""
-    return mc.monthly(s).ffill(limit=2).dropna()
+    """A quarterly reading held for the two months after it, so it draws as a line.
+    The latest quarter too: its index is carried two months past the reading, or
+    the newest GDP would stand in its quarter's first month only and the regime
+    map would end there, two months short of the quarter it describes."""
+    m = mc.monthly(s)
+    if m.empty:
+        return m
+    m = m.reindex(pd.date_range(m.index[0], m.index[-1] + pd.offsets.MonthEnd(2), freq="ME"))
+    return m.ffill(limit=2).dropna()
 
 
 def _cape_median(cape: dict[str, pd.Series]) -> pd.Series:
@@ -370,6 +386,7 @@ def variables(levels: dict[str, pd.Series], shiller: pd.DataFrame | None,
         "core_cpi_yoy": mc.yoy(lv("core_cpi")),
         "breakeven_10y": mc.monthly(lv("t10yie")),
         "inflation_momentum": mc.monthly(regime_z.get("inflation")),
+        "gdp_yoy": _quarterly(mc.yoy(lv("us_gdp"))),
         "cfnai": mc.monthly(lv("cfnai")),
         "indpro_yoy": mc.yoy(lv("indpro")),
         "payrolls_yoy": mc.yoy(lv("payems")),
@@ -409,6 +426,7 @@ def variables(levels: dict[str, pd.Series], shiller: pd.DataFrame | None,
         "jp_cpi_yoy": mc.yoy(lv("jp_cpi")),
         "jp_core_cpi_yoy": mc.yoy(lv("jp_core_cpi")),
         "jp_cgpi_yoy": mc.yoy(lv("jp_cgpi")),
+        "jp_gdp_yoy": _quarterly(mc.yoy(lv("jp_gdp"))),
         "jp_ip_yoy": mc.monthly(lv("jp_ip_yoy")),
         "jp_unrate": mc.monthly(lv("jp_unrate")),
         "jp_ci": mc.monthly(ci),

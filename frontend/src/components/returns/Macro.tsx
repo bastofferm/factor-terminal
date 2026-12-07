@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * The pieces of Return Forecasts > Macro: a tile per macro variable, the path of
- * the scorecard's growth and inflation momentum, the table of how each view's
+ * The pieces of Return Forecasts > Macro: a tile per macro variable, the region's
+ * growth and inflation on four quadrants, the table of how each view's
  * value and carry have moved with each variable, and the two charts that open
  * one cell of it.
  *
@@ -310,83 +310,202 @@ export function MacroDashboard({
 // the regime's path
 // ---------------------------------------------------------------------------
 
-const QUAD_TEXT: readonly [number, number, string][] = [
-  [-1, 1, "growth slowing<br>inflation rising"],
-  [1, 1, "growth accelerating<br>inflation rising"],
-  [-1, -1, "growth slowing<br>inflation falling"],
-  [1, -1, "growth accelerating<br>inflation falling"],
+/**
+ * Each region's two axes: real GDP against headline consumer prices, both
+ * against a year earlier. Emerging markets have no current consumer-price
+ * series (see the dashboard's gap note), so no map.
+ */
+const REGIME_SERIES: Record<MacroRegion, { growth: string; inflation: string | null }> = {
+  us: { growth: "gdp_yoy", inflation: "cpi_yoy" },
+  eu: { growth: "eu_gdp_yoy", inflation: "eu_hicp_yoy" },
+  jp: { growth: "jp_gdp_yoy", inflation: "jp_cpi_yoy" },
+  em: { growth: "em_gdp_yoy", inflation: null },
+};
+
+type MapSpan = "12" | "24" | "60" | "120" | "all";
+type MapMeasure = "momentum" | "level";
+type MapScale = "z" | "actual";
+const MAP_SPANS: readonly (readonly [MapSpan, string])[] = [
+  ["12", "1y"], ["24", "2y"], ["60", "5y"], ["120", "10y"], ["all", "All"],
 ];
+const MOMENTUM_MONTHS = 3;
+
+const QUAD_TEXT: Record<MapMeasure, readonly [number, number, string][]> = {
+  momentum: [
+    [-1, 1, "growth slowing<br>inflation rising"],
+    [1, 1, "growth accelerating<br>inflation rising"],
+    [-1, -1, "growth slowing<br>inflation falling"],
+    [1, -1, "growth accelerating<br>inflation falling"],
+  ],
+  level: [
+    [-1, 1, "growth below average<br>inflation above"],
+    [1, 1, "growth above average<br>inflation above"],
+    [-1, -1, "growth below average<br>inflation below"],
+    [1, -1, "growth above average<br>inflation below"],
+  ],
+};
+
+function meanSd(xs: (number | null)[]): { mean: number; sd: number } | null {
+  const v = xs.filter((x): x is number => x !== null && isFinite(x));
+  if (v.length < 8) return null;
+  const mean = v.reduce((a, b) => a + b, 0) / v.length;
+  const sd = Math.sqrt(v.reduce((a, b) => a + (b - mean) ** 2, 0) / (v.length - 1));
+  return sd > 0 ? { mean, sd } : null;
+}
+
+/** Where a point sits, in words. Inside the band an axis names no direction. */
+function regimeWords(zx: number, zy: number, band: number, measure: MapMeasure): string {
+  const axis = (z: number, up: string, down: string, mid: string) =>
+    Math.abs(z) < band ? mid : z > 0 ? up : down;
+  return measure === "momentum"
+    ? `growth ${axis(zx, "accelerating", "slowing", "steady")}, inflation ${axis(zy, "rising", "falling", "steady")}`
+    : `growth ${axis(zx, "above average", "below average", "near average")}, `
+      + `inflation ${axis(zy, "above average", "below average", "near average")}`;
+}
 
 /**
- * Where the scorecard's two macro inputs have been, month by month: the last
- * two years as a trail that darkens toward today. The dashed square is the band
- * inside which an axis counts as steady and names no direction.
+ * The region's growth and inflation on four quadrants, month by month: real GDP
+ * growth against consumer-price inflation, as momentum (the change over three
+ * months) or as levels, in z-scores or in percent, over a span the reader picks.
+ * The trail darkens toward the latest month. The dashed box is ±band standard
+ * deviations of each axis around its average: inside it an axis names no
+ * direction.
+ *
+ * It follows the page's region. The z is each axis against its whole history on
+ * the page (since 2000), so the quadrants are the same in both scales - the
+ * actual scale is the z picture with units, centred on the averages. This is the
+ * economy, not the scorecard's macro signal, which still reads the NFCI and the
+ * breakeven (Relative Value page).
  */
 export function RegimePath({
-  history, regime, months = 24,
+  history, region, regime,
 }: {
   history: MacroHistory;
+  region: MacroRegion;
   regime: RvRegime | null;
-  months?: number;
 }) {
-  const g = history.variables.find((v) => v.id === "growth_momentum");
-  const inf = history.variables.find((v) => v.id === "inflation_momentum");
+  const [span, setSpan] = useState<MapSpan>("24");
+  const [measure, setMeasure] = useState<MapMeasure>("momentum");
+  const [scale, setScale] = useState<MapScale>("z");
+  const ids = REGIME_SERIES[region];
+  const g = history.variables.find((v) => v.id === ids.growth);
+  const p = ids.inflation ? history.variables.find((v) => v.id === ids.inflation) : undefined;
   const band = regime?.band ?? 0.5;
-  const pts = useMemo(() => {
-    if (!g || !inf) return [];
-    const out: { m: string; x: number; y: number }[] = [];
-    history.months.forEach((m, i) => {
-      const x = g.values[i], y = inf.values[i];
-      if (x !== null && y !== null) out.push({ m, x, y });
+  const regionLabel = regionsOf(history).find((r) => r.id === region)?.label ?? region;
+
+  const map = useMemo(() => {
+    if (!g || !p) return null;
+    const k = measure === "momentum" ? MOMENTUM_MONTHS : 0;
+    const moved = (vals: (number | null)[]) => vals.map((x, i) => {
+      if (!k) return x;
+      const before = i >= k ? vals[i - k] : null;
+      return x !== null && before !== null ? x - before : null;
     });
-    return out.slice(-months);
-  }, [g, inf, history.months, months]);
-  if (!g || !inf || pts.length < 2) {
+    const gx = moved(g.values), py = moved(p.values);
+    const sx = meanSd(gx), sy = meanSd(py);
+    if (!sx || !sy) return null;
+    const all: { m: string; x: number; y: number; zx: number; zy: number }[] = [];
+    history.months.forEach((m, i) => {
+      const x = gx[i], y = py[i];
+      if (x !== null && y !== null) all.push({ m, x, y, zx: (x - sx.mean) / sx.sd, zy: (y - sy.mean) / sy.sd });
+    });
+    return { pts: span === "all" ? all : all.slice(-Number(span)), sx, sy, from: all[0]?.m ?? null };
+  }, [g, p, measure, span, history.months]);
+
+  const controls = (
+    <div className="mb-2 flex flex-wrap items-center gap-2">
+      <Toggle label="History" value={span} onChange={setSpan} options={MAP_SPANS} />
+      <Toggle label="Measure" value={measure} onChange={setMeasure}
+              options={[["momentum", "Momentum"], ["level", "Level"]]} />
+      <Toggle label="Scale" value={scale} onChange={setScale}
+              options={[["z", "z-score"], ["actual", "Actual"]]} />
+    </div>
+  );
+  const title = `Growth and inflation: ${regionLabel}`;
+
+  if (!p || !g || !map || map.pts.length < 2) {
+    const gap = history.gaps?.find((x) => x.region === region && x.theme === "inflation");
     return (
-      <Panel title="Growth and inflation momentum">
-        <p className="text-[12px] text-muted">The scorecard&apos;s growth and inflation inputs are not in
-          this run&apos;s history.</p>
+      <Panel title={title} actions={<InfoTip metric={MM.regime_path} />}>
+        <p className="text-[12px] text-muted">
+          {!ids.inflation
+            ? <>No quadrant for {regionLabel}: there is no inflation axis. {gap?.note ?? ""} Real GDP growth
+                is on the dashboard above.</>
+            : !g || !p
+              ? <>This run&apos;s history has no {!g ? "real GDP" : "consumer-price inflation"} for{" "}
+                  {regionLabel}. It arrives with the next stored relative-value run.</>
+              : <>Not enough months with both real GDP and {p.label.toLowerCase()} to draw the map.</>}
+        </p>
       </Panel>
     );
   }
+
+  const { pts, sx, sy } = map;
+  const z = scale === "z";
+  const unit = measure === "momentum" ? "pp" : "%";
+  const X = pts.map((q) => (z ? q.zx : q.x * 100));
+  const Y = pts.map((q) => (z ? q.zy : q.y * 100));
+  const cx = z ? 0 : sx.mean * 100, cy = z ? 0 : sy.mean * 100;
+  const bx = z ? band : band * sx.sd * 100, by = z ? band : band * sy.sd * 100;
+  const half = (vals: number[], c: number, b: number) =>
+    (Math.max(b, ...vals.map((v) => Math.abs(v - c))) + (z ? 0.3 : 0.15 * b / band)) * 1.04;
+  const hx = z ? Math.max(1.5, half(X, cx, bx), half(Y, cy, by)) : half(X, cx, bx);
+  const hy = z ? hx : half(Y, cy, by);
   const last = pts[pts.length - 1];
-  const lim = Math.max(1.5, ...pts.map((p) => Math.abs(p.x)), ...pts.map((p) => Math.abs(p.y))) + 0.3;
   const shade = pts.map((_, i) => 0.18 + 0.82 * (i / (pts.length - 1)));
+  const inflName = p.label.replace(/, y\/y$/, "");
+  const growthName = "real GDP growth";
+  const axisTitle = (name: string) => measure === "momentum"
+    ? `${name}, change over ${MOMENTUM_MONTHS} months, ${z ? "z" : "pp"}`
+    : `${name}, y/y, ${z ? "z" : "%"}`;
+  const fmt = (v: number, zz: number) => `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(1)}${unit === "pp" ? " pp" : "%"}`
+    + ` (z ${zz >= 0 ? "+" : "−"}${Math.abs(zz).toFixed(2)})`;
+  const reading = regimeWords(last.zx, last.zy, band, measure);
+  const spanText = span === "all" ? `since ${monthLabel(map.from)}` : `the last ${MAP_SPANS.find((s) => s[0] === span)![1]}`;
+
   return (
-    <Panel title="Growth and inflation momentum: the last two years"
-           actions={<InfoTip metric={MM.regime_path} />}
-           caption={<>The scorecard&apos;s macro inputs month by month: growth is minus the three-month change
-             in the NFCI, inflation the three-month change in the 10y breakeven, each a z against its own
-             history. Inside the dashed square (±{band.toFixed(1)}) an axis counts as steady. Today:{" "}
-             <b className="text-navy">{regime?.label ?? "—"}</b>.</>}>
+    <Panel title={title} actions={<InfoTip metric={MM.regime_path} />}
+           caption={<>Real GDP growth ({g.source}) against {inflName} ({p.source}), both against a
+             year earlier, {measure === "momentum" ? `each as its change over ${MOMENTUM_MONTHS} months` : "each as it stands"},
+             {" "}{z ? `in standard deviations from its average since ${monthLabel(map.from)}`
+               : `in ${unit === "pp" ? "percentage points" : "percent"}, crossed at its average since ${monthLabel(map.from)}`};
+             {" "}{spanText}. Quarterly GDP is held through its quarter. Inside the dashed box (±{band.toFixed(1)} sd)
+             an axis names no direction. Latest, {monthLabel(last.m)}: <b className="text-navy">{reading}</b>.
+             {" "}The scorecard&apos;s macro signal still reads the NFCI and the breakeven.</>}>
+      {controls}
       <Chart height={300} numericX
              data={[
-               { type: "scatter", mode: "lines", x: pts.map((p) => p.x), y: pts.map((p) => p.y),
+               { type: "scatter", mode: "lines", x: X, y: Y,
                  line: { color: "#B8C2D1", width: 1 }, hoverinfo: "skip", showlegend: false } as any,
-               { type: "scatter", mode: "markers", x: pts.map((p) => p.x), y: pts.map((p) => p.y),
-                 text: pts.map((p) => monthLabel(p.m)),
+               { type: "scatter", mode: "markers", x: X, y: Y,
+                 text: pts.map((q) => `${monthLabel(q.m)}<br>growth ${fmt(q.x, q.zx)}<br>inflation ${fmt(q.y, q.zy)}`),
                  marker: { size: pts.map((_, i) => 5 + 5 * (i / (pts.length - 1))),
                            color: shade.map((a) => `rgba(${NAVY},${a.toFixed(2)})`) },
-                 hovertemplate: "%{text}<br>growth %{x:+.2f}<br>inflation %{y:+.2f}<extra></extra>",
-                 showlegend: false } as any,
-               { type: "scatter", mode: "markers+text", x: [last.x], y: [last.y],
+                 hovertemplate: "%{text}<extra></extra>", showlegend: false } as any,
+               { type: "scatter", mode: "markers+text", x: [X[X.length - 1]], y: [Y[Y.length - 1]],
                  text: [monthLabel(last.m)], textposition: "top center",
                  textfont: { size: 10, color: "#A14E3A" },
                  marker: { size: 12, color: "#DC2626", line: { color: "#fff", width: 1.5 } },
                  hoverinfo: "skip", showlegend: false } as any,
              ]}
              layout={{
-               hovermode: "closest", margin: { l: 48, r: 12, t: 12, b: 40 },
-               xaxis: { title: { text: "growth momentum, z", font: { size: 10 } }, range: [-lim, lim],
-                        zeroline: true },
-               yaxis: { title: { text: "inflation momentum, z", font: { size: 10 } }, range: [-lim, lim],
-                        zeroline: true },
-               shapes: [{ type: "rect", x0: -band, x1: band, y0: -band, y1: band,
-                          line: { color: "#9AA0AB", width: 1, dash: "dash" }, fillcolor: "rgba(0,0,0,0)" }],
-               annotations: QUAD_TEXT.map(([sx, sy, text]) => ({
-                 x: sx * (lim - 0.1), y: sy * (lim - 0.1), text, showarrow: false,
-                 xanchor: sx < 0 ? "left" : "right", yanchor: sy > 0 ? "top" : "bottom",
-                 font: { size: 9.5, color: "#9AA0AB" }, align: sx < 0 ? "left" : "right",
+               hovermode: "closest", margin: { l: 52, r: 12, t: 12, b: 40 },
+               xaxis: { title: { text: axisTitle(growthName), font: { size: 10 } }, range: [cx - hx, cx + hx],
+                        zeroline: z, ticksuffix: z ? "" : unit === "pp" ? "" : "%" },
+               yaxis: { title: { text: axisTitle(inflName), font: { size: 10 } }, range: [cy - hy, cy + hy],
+                        zeroline: z, ticksuffix: z ? "" : unit === "pp" ? "" : "%" },
+               shapes: [
+                 { type: "rect", x0: cx - bx, x1: cx + bx, y0: cy - by, y1: cy + by,
+                   line: { color: "#9AA0AB", width: 1, dash: "dash" }, fillcolor: "rgba(0,0,0,0)" },
+                 ...(z ? [] : [
+                   { type: "line", x0: cx, x1: cx, y0: cy - hy, y1: cy + hy, line: { color: "#C9CED6", width: 1 } },
+                   { type: "line", x0: cx - hx, x1: cx + hx, y0: cy, y1: cy, line: { color: "#C9CED6", width: 1 } },
+                 ]),
+               ],
+               annotations: QUAD_TEXT[measure].map(([qx, qy, text]) => ({
+                 x: cx + qx * hx * 0.97, y: cy + qy * hy * 0.97, text, showarrow: false,
+                 xanchor: qx < 0 ? "left" : "right", yanchor: qy > 0 ? "top" : "bottom",
+                 font: { size: 9.5, color: "#9AA0AB" }, align: qx < 0 ? "left" : "right",
                })),
              }} />
     </Panel>

@@ -15,6 +15,7 @@ import { Fragment, useState } from "react";
 import { InfoTip } from "@/components/InfoTip";
 import { Panel } from "@/components/Chart";
 import { RangeNote, ScoreHistory, SignalHistogram } from "@/components/returns/RvCharts";
+import { SpreadCell, SpreadExplain } from "@/components/returns/RvSpread";
 import {
   RelativeValueRun, RvClassRow, RvCreditLeg, RvLevel, RvRegime, RvSignal, RvSignalKey, RvSummary, RvView,
   pct,
@@ -84,7 +85,7 @@ function levelValue(x: RvLevel): string {
 }
 
 /** The scorecard cell: each leg's first level, long / short, as the Legs column
- *  reads. One label when both legs share it ("CAPE 22.3 / 39.4"). */
+ *  reads. One label when both legs share it ("CAPE 22.3 / 40.7"). */
 function levelCell(levels: RvLevel[] | undefined): string {
   if (!levels?.length) return "—";
   const l = levels.find((x) => x.leg === "long");
@@ -163,9 +164,7 @@ export function Scorecard({ run, reads }: { run: RelativeValueRun; reads: Record
                     <td className="cell whitespace-nowrap text-navy"
                         title={(v.levels ?? []).map((x) => levelLine(x)).join("\n") || undefined}>
                       {levelCell(v.levels)}</td>
-                    <td className="cell whitespace-nowrap text-right" title={v.spread?.note ?? undefined}>
-                      {v.spread ? <><span className="font-sans text-[10.5px] text-muted">{v.spread.label}</span>{" "}
-                        <span className="text-navy">{signedPct(v.spread.value, 2)}</span></> : "—"}</td>
+                    <td className="cell whitespace-nowrap text-right"><SpreadCell s={v.spread} /></td>
                     {SIGNALS.map(([k]) => {
                       const z = v.signals[k]?.z ?? null;
                       return <td key={k} className="cell text-right" style={zTint(z)}>{fz(z)}</td>;
@@ -252,7 +251,10 @@ function ViewDetail({ v, macro }: { v: RvView; macro: RelativeValueRun["macro"] 
         <div>
           <span className="text-muted">Spread: </span>
           <span className="font-mono text-navy">{v.spread.label} {signedPct(v.spread.value, 2)}</span>
-          {v.spread.note && <span className="text-muted"> - {v.spread.note}</span>}
+          {v.spread.tex?.length
+            ? <div className="mt-1.5 max-w-[820px] rounded border border-lineSoft bg-panel px-3 py-2.5">
+                <SpreadExplain s={v.spread} /></div>
+            : v.spread.note && <span className="text-muted"> - {v.spread.note}</span>}
         </div>
       )}
       {used.length > 0 && (
