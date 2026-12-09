@@ -25,7 +25,7 @@ from datetime import date, datetime, timedelta
 import httpx
 
 from backend.app.settings import get_settings
-from backend.pipeline import seed
+from backend.pipeline import calendars, seed
 from backend.pipeline.dbsync import (
     bulk_insert, checked_today, connect, etl_run, mark_item_done, mark_items,
     prune_items, run_failed,
@@ -229,6 +229,19 @@ def _registered_fred_series() -> list[str]:
         return [r[0].split(":", 1)[1] for r in cur.fetchall()]
 
 
+def newest_due(today: date) -> date:
+    """The newest observation a daily FRED series can hold on `today`.
+
+    FRED posts a session's Treasury yields, ICE BofA spreads, SOFR and VIX on the
+    next business day, in the New York afternoon, so the most a series can reach is
+    the NYSE session before today. A series checked today that has not reached it
+    is checked again. On 2026-12-07 the 12:25 check found everything at 12-03, the
+    22:09 refresh skipped all of it as already checked today, and the factor panel
+    stayed cut at 12-03 although FRED had 12-04 by then.
+    """
+    return calendars.sessions(today - timedelta(days=10), today - timedelta(days=1))[-1]
+
+
 def fetch(full: bool = False, only: str | None = None, scope: str = "registered") -> int:
     s = get_settings()
     api_key = s.resolved_fred_key()
@@ -266,7 +279,11 @@ def fetch(full: bool = False, only: str | None = None, scope: str = "registered"
         )
         marks = {r[0]: r[1] for r in cur.fetchall() if r[1]}
 
-    skip = set() if full else checked_today(JOB, targets + release_timed)
+    # Weekly, monthly and quarterly series never reach newest_due, so a same-day
+    # re-run checks them again: about twenty requests, and a CPI or NFCI released
+    # since the morning run is picked up rather than left for tomorrow.
+    skip = set() if full else checked_today(JOB, targets + release_timed,
+                                            reached=newest_due(date.today()))
     todo = [t for t in targets if t not in skip]
     todo_release = [t for t in release_timed if t not in skip]
     if skip:

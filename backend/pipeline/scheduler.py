@@ -92,6 +92,9 @@ def main() -> int:
         level=getattr(logging, s.log_level.upper(), logging.INFO),
         format="%(asctime)s %(levelname)-7s %(name)s  %(message)s",
     )
+    # httpx logs every request URL at INFO, and FRED takes its key in the query
+    # string; this output is the run log the Operations page shows.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
     if args.once:
         return 1 if run_chain(full=args.full) else 0

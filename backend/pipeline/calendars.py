@@ -13,8 +13,9 @@ Covers 2000 onwards; unscheduled closures are listed by hand.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from functools import lru_cache
+from zoneinfo import ZoneInfo
 
 
 def easter(year: int) -> date:
@@ -144,3 +145,34 @@ def sessions(start: date, end: date, calendar: str = "NYSE") -> list[date]:
             out.append(d)
         d += timedelta(days=1)
     return out
+
+
+# ---------------------------------------------------------------------------
+# is today's session over?
+# ---------------------------------------------------------------------------
+
+NYSE_TZ = ZoneInfo("America/New_York")
+NYSE_CLOSE = time(16, 0)
+
+# A daily bar is stored once its session closed this long ago. Yahoo prints the
+# official close within minutes; the margin is for closing auctions and Cboe's
+# 16:15 settlement. The nightly run starts at 23:00 Berlin, 17:00 New York.
+CLOSE_BUFFER = timedelta(minutes=30)
+
+
+def nyse_in_progress(now: datetime) -> date | None:
+    """Today's NYSE session while its bars are still being withheld, else None.
+
+    The ingest stores a US bar only from NYSE_CLOSE + CLOSE_BUFFER on. A refresh
+    started before that, but after the London close, stores the `.L` listings and
+    withholds every US one, so the newest date holds a single instrument: on
+    2026-12-07 at 22:09 Berlin that was IGLT.L, 1 of 143. Such a day is still
+    being collected; the next run completes it. Half days close at 13:00 and are
+    treated as full ones, which errs on the late side.
+    """
+    ny = now.astimezone(NYSE_TZ)
+    today = ny.date()
+    if is_holiday(today, "NYSE"):
+        return None
+    settled = datetime.combine(today, NYSE_CLOSE, tzinfo=NYSE_TZ) + CLOSE_BUFFER
+    return today if ny < settled else None

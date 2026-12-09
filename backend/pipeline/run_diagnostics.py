@@ -185,15 +185,17 @@ def check_gaps(cur: Any, since: date) -> Check:
 
     A day counts as present when it has a return: the factor panel reads only
     those, so a row whose return is NULL is as missing as no row. Measured between
-    each instrument's first and last return in the window, so a series that
-    stopped is the liveness gate's business, not a gap. IGLT.L was missing 21.09.,
-    24.09. and 07.10.2026 although Yahoo has those days.
+    each instrument's first and last return in the window, and over live
+    instruments only, so a series that stopped or is known dead is the liveness
+    gate's business, not a gap. IGLT.L was missing 21.09., 24.09. and 07.10.2026
+    although Yahoo has those days.
     """
     cur.execute(
         f"""
         SELECT r.instrument_id, r.date
         FROM fact_input_return r JOIN ref_instrument i USING (instrument_id)
-        WHERE {FACTOR_UNIVERSE} AND r.ret_log IS NOT NULL AND r.date >= %s
+        WHERE {FACTOR_UNIVERSE} AND i.is_live
+          AND r.ret_log IS NOT NULL AND r.date >= %s
         ORDER BY 1, 2
         """,
         (since,),

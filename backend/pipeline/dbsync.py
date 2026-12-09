@@ -207,10 +207,12 @@ def prune_items(job: str, valid_keys: Sequence[str]) -> int:
         return cur.rowcount
 
 
-def checked_today(job: str, keys: Sequence[str]) -> set[str]:
+def checked_today(job: str, keys: Sequence[str], reached: Any = None) -> set[str]:
     """Items already finished today, so a same-day re-run costs nothing.
 
-    Mirrors the skip gate in the warehouse's fred_ingest.
+    With `reached`, an item also has to hold an observation dated on or after it.
+    A check made before the source published that day found nothing new, and
+    counting it as done hides the day until tomorrow.
     """
     if not keys:
         return set()
@@ -221,7 +223,8 @@ def checked_today(job: str, keys: Sequence[str]) -> set[str]:
             WHERE job = %s AND item_key = ANY(%s)
               AND status IN ('succeeded','skipped')
               AND finished_at::date = CURRENT_DATE
+              AND (%s::date IS NULL OR max_date >= %s::date)
             """,
-            (job, list(keys)),
+            (job, list(keys), reached, reached),
         )
         return {r[0] for r in cur.fetchall()}

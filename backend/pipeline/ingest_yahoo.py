@@ -35,6 +35,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from backend.app.settings import get_settings
+from backend.pipeline import calendars
 from backend.pipeline.dbsync import (
     bulk_insert, connect, etl_run, mark_item_done, mark_items, prune_items, run_failed,
 )
@@ -45,10 +46,9 @@ JOB = "ingest_yahoo"
 # week of run-day snapshots and late-arriving days; an older gap needs --full.
 OVERLAP_ROWS = 5
 
-# A daily bar is stored once its session closed this long ago. Yahoo prints the
-# official close within minutes; the margin is for closing auctions and Cboe's
-# 16:15 settlement. The nightly run starts at 23:00 Berlin, 17:00 New York.
-CLOSE_BUFFER = timedelta(minutes=30)
+# A daily bar is stored once its session closed this long ago. Defined with the
+# calendars, whose quorum check has to know when the ingest stops withholding a day.
+CLOSE_BUFFER = calendars.CLOSE_BUFFER
 
 # Without session metadata, assume the session runs to the end of the local day.
 FALLBACK_CLOSE = dtime(23, 59)
