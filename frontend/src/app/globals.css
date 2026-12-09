@@ -104,8 +104,8 @@ html, body {
   /* Named rather than left to the blanket rule below: an infinite animation at
      0.01ms is a loop that never rests, and `both` fill on a zero-length run is
      a race with the paint. Switched off outright, each lands on its end state. */
-  .rise, .sweep, .pulse, .apt-a, .apt-b, .rv-dot, .chip-flip { animation: none; }
-  .rv-ping { animation: none; opacity: 0; }
+  .rise, .sweep, .pulse, .apt-a, .apt-b, .rv-dot, .strip-wipe, .chip-in { animation: none; }
+  .rv-ping, .chip-out, .chip-timer { animation: none; opacity: 0; }
   /* The sheen is a pass of light and nothing else, so it simply does not
      happen. The marks are different and the difference matters: their resting
      state is a dash shifted entirely off the path, which is how the drawing
@@ -137,18 +137,42 @@ html, body {
   to   { opacity: 1; transform: none; }
 }
 
-/* The overview's chips: each new reading turns in about the chip's horizontal
-   axis, as a card would, and lands flat. Staggered per chip by an inline delay;
-   `both` keeps the new reading edge-on, unseen, until its turn. */
-.chip-flip {
-  animation: chip-flip 0.62s cubic-bezier(0.22, 0.61, 0.36, 1) both;
-  transform-origin: 50% 50%;
-  backface-visibility: hidden;
+/* The overview's Today strip. It wipes in from the left, the way the block
+   hairline above it sweeps. The inset runs a few pixels past the box so the
+   strip's shadow is not clipped once it has landed. */
+.strip-wipe { animation: strip-wipe 0.9s cubic-bezier(0.33, 1, 0.68, 1) both; }
+@keyframes strip-wipe {
+  from { clip-path: inset(-6px 100% -6px -6px); }
+  to   { clip-path: inset(-6px -6px -6px -6px); }
 }
-@keyframes chip-flip {
-  0%   { opacity: 0; transform: rotateX(-88deg); }
-  55%  { opacity: 1; }
-  100% { opacity: 1; transform: rotateX(0deg); }
+
+/* A chip's next reading rolls up into place as the last one leaves upwards,
+   like a departures board. The two travel a full height on the same curve, so
+   they move as one band and never sit on top of each other. Staggered per chip
+   by an inline delay; `both` keeps the new reading below, unseen, and the old
+   one in place until its turn. */
+.chip-in  { animation: chip-in  0.6s cubic-bezier(0.65, 0, 0.35, 1) both; }
+.chip-out { animation: chip-out 0.6s cubic-bezier(0.65, 0, 0.35, 1) both; }
+@keyframes chip-in {
+  from { opacity: 0; transform: translateY(100%); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes chip-out {
+  from { opacity: 1; transform: none; }
+  to   { opacity: 0; transform: translateY(-100%); }
+}
+
+/* Time to the next reading: a hairline filling once per cycle. The duration
+   and play state are set inline, from the clock that drives the readings. */
+.chip-timer {
+  transform-origin: left center;
+  animation-name: chip-timer;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+}
+@keyframes chip-timer {
+  from { transform: scaleX(0); }
+  to   { transform: scaleX(1); }
 }
 
 /* A span that draws itself across its own history. */
