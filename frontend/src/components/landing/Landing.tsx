@@ -14,7 +14,7 @@
  */
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { BLOCK_ORDER, blockStyle } from "@/lib/blocks";
 
 export const INK = "#5A6275";
@@ -36,6 +36,18 @@ export function useReducedMotion(): boolean {
     return () => q.removeEventListener("change", on);
   }, []);
   return calm;
+}
+
+/** Whether the tab is out of sight, so a clock that turns faces can wait for it. */
+export function useDocumentHidden(): boolean {
+  const [hidden, setHidden] = useState(false);
+  useEffect(() => {
+    const on = () => setHidden(document.visibilityState !== "visible");
+    on();
+    document.addEventListener("visibilitychange", on);
+    return () => document.removeEventListener("visibilitychange", on);
+  }, []);
+  return hidden;
 }
 
 // ---------------------------------------------------------------------------
@@ -143,6 +155,220 @@ export function FigureCard({ children, index }: { children: React.ReactNode; ind
                     shadow-[0_1px_2px_rgba(42,47,58,0.04)]"
          style={{ animationDelay: `${index * 45}ms` }}>
       {children}
+    </div>
+  );
+}
+
+/** How long a flip card holds a face before turning to the next. */
+export const FACE_MS = 9_000;
+
+interface FlipState { k: number; prev: number; tick: number; arrived: number[] }
+
+/** The clock's state after turning to face j. */
+function turnTo(x: FlipState, j: number): FlipState {
+  const arrived = [...x.arrived];
+  arrived[j] = x.tick + 1;
+  return { k: j, prev: x.k, tick: x.tick + 1, arrived };
+}
+
+/**
+ * The clock behind a flip card: which face shows, which one just left, and a
+ * tick that changes on every turn so both can be re-keyed and animate afresh.
+ *
+ * A pause keeps the time already served rather than starting over, so hovering
+ * a card for a second does not cost the reader a whole cycle. Picking a face by
+ * hand restarts the full period from that face.
+ */
+function useFlipClock(n: number, period: number, first: number, paused: boolean) {
+  // `arrived[j]` is the tick at which face j last arrived: its key. The arriving
+  // face gets a new one and mounts afresh; the leaving face keeps its own, so it
+  // turns away as it was rather than restarting its entrance on the way out.
+  const [s, setS] = useState<FlipState>({ k: 0, prev: -1, tick: 0, arrived: [] });
+  const left = useRef(first);
+  // Set by a hand-picked face. The effect's cleanup would otherwise take the
+  // time the old timer had run off the fresh period.
+  const restart = useRef(false);
+
+  useEffect(() => {
+    if (restart.current) { restart.current = false; left.current = period; }
+    if (paused || n < 2) return;
+    const start = performance.now();
+    let fired = false;
+    const id = window.setTimeout(() => {
+      fired = true;
+      left.current = period;
+      setS((x) => turnTo(x, (x.k + 1) % n));
+    }, left.current);
+    return () => {
+      window.clearTimeout(id);
+      if (!fired && !restart.current) {
+        left.current = Math.max(0, left.current - (performance.now() - start));
+      }
+    };
+  }, [paused, s.tick, n, period]);
+
+  const go = useCallback((j: number) => {
+    setS((x) => {
+      if (x.k === j) return x;
+      restart.current = true;
+      return turnTo(x, j);
+    });
+  }, []);
+
+  return { ...s, cycle: s.tick === 0 ? first : period, go };
+}
+
+/**
+ * A figure card with more than one face, turning over on a clock.
+ *
+ * Every face is rendered into the same grid cell, so the card is as tall as its
+ * tallest face and nothing below it moves when it turns. The cards of a row
+ * start a beat apart (`index`), so they turn one after another rather than as a
+ * block. Pointing at a card, or focusing into it, holds it; the dots pick a face
+ * by hand; a hidden tab stops the clock. Under prefers-reduced-motion nothing
+ * turns by itself, and the dots still change the face, instantly.
+ */
+export function FlipCard({
+  index, faces, period = FACE_MS,
+}: {
+  index: number;
+  faces: { key: string; title: string; node: React.ReactNode }[];
+  period?: number;
+}) {
+  const n = faces.length;
+  const calm = useReducedMotion();
+  const hidden = useDocumentHidden();
+  const [held, setHeld] = useState(false);
+  const paused = held || hidden || calm;
+  const { k, prev, tick, arrived, cycle, go } = useFlipClock(n, period, period + index * 700, paused);
+  const turning = tick > 0 && !calm;
+
+  return (
+    <div
+      className="enter relative overflow-hidden rounded border border-line bg-panel px-4 pb-3.5 pt-3
+                 shadow-[0_1px_2px_rgba(42,47,58,0.04)] transition-shadow duration-200
+                 hover:shadow-[0_3px_12px_rgba(42,47,58,0.08)]"
+      style={{ animationDelay: `${index * 45}ms` }}
+      onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)}
+      onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}
+    >
+      <div className="grid [perspective:700px]">
+        {faces.map((f, j) => {
+          const role = j === k ? "in" : turning && j === prev ? "out" : "rest";
+          return (
+            <div key={`${f.key}-${arrived[j] ?? 0}`}
+                 aria-hidden={j !== k}
+                 className={`min-w-0 [grid-area:1/1] [backface-visibility:hidden]
+                             ${role === "in" && turning ? "face-in" : ""}
+                             ${role === "out" ? "face-out pointer-events-none" : ""}
+                             ${role === "rest" ? "invisible" : ""}`}>
+              {/* Re-keyed each time it arrives, so a face mounts afresh: its
+                  figure counts up and its chart draws again. The one leaving
+                  keeps its key and only changes class. */}
+              {f.node}
+            </div>
+          );
+        })}
+      </div>
+
+      {n > 1 && (
+        <div className="absolute right-3 top-3 flex items-center gap-1">
+          {faces.map((f, j) => (
+            <button key={f.key} type="button" onClick={() => go(j)}
+                    aria-label={`Show ${f.title}`} aria-pressed={j === k} title={f.title}
+                    className="group/dot flex h-3 items-center px-[1px]">
+              <span className={`block h-[4px] rounded-full transition-all duration-300
+                                ${j === k ? "w-[12px] bg-navy" : "w-[4px] bg-navy/25 group-hover/dot:bg-navy/50"}`} />
+            </button>
+          ))}
+        </div>
+      )}
+
+      {n > 1 && !calm && (
+        <span key={`timer-${tick}`} aria-hidden
+              className="chip-timer pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-navy/20"
+              style={{ animationDuration: `${cycle}ms`, animationPlayState: paused ? "paused" : "running" }} />
+      )}
+    </div>
+  );
+}
+
+/**
+ * A small line chart: a monthly path, drawn left to right, ending on a dot.
+ *
+ * No axes and no numbers of its own - the figure it sits under is the number,
+ * and the caption beside it says what the path is. `level` is a dashed line to
+ * read it against, `band` a shaded range (a dead zone), `zero` a hairline at 0.
+ * Gaps stay gaps.
+ */
+export function Spark({
+  values, colour = "#2F4D73", height = 30, level, band, zero = false, delay = 0,
+}: {
+  values: (number | null)[];
+  colour?: string;
+  height?: number;
+  level?: number | null;
+  band?: readonly [number, number] | null;
+  zero?: boolean;
+  delay?: number;
+}) {
+  const gid = useId().replace(/:/g, "");
+  const idx = values.map((v, i) => (v !== null && isFinite(v) ? i : -1)).filter((i) => i >= 0);
+  if (idx.length < 2) return <div style={{ height }} />;
+
+  const finite = idx.map((i) => values[i] as number);
+  let lo = Math.min(...finite);
+  let hi = Math.max(...finite);
+  for (const e of [level, band?.[0], band?.[1], zero ? 0 : null]) {
+    if (e !== null && e !== undefined && isFinite(e)) { lo = Math.min(lo, e); hi = Math.max(hi, e); }
+  }
+  const pad = (hi - lo) * 0.14 || Math.abs(hi) * 0.1 || 1;
+  lo -= pad; hi += pad;
+  const W = 100;
+  const H = height;
+  const x = (i: number) => (i / (values.length - 1)) * W;
+  const y = (v: number) => H - ((v - lo) / (hi - lo)) * H;
+  const yPct = (v: number) => `${(y(v) / H) * 100}%`;
+
+  let line = "";
+  let pen = false;
+  values.forEach((v, i) => {
+    if (v === null || !isFinite(v)) { pen = false; return; }
+    line += `${pen ? "L" : "M"}${x(i).toFixed(2)} ${y(v).toFixed(2)}`;
+    pen = true;
+  });
+  const first = idx[0];
+  const last = idx[idx.length - 1];
+  const area = `M${x(first).toFixed(2)} ${H} `
+    + idx.map((i) => `L${x(i).toFixed(2)} ${y(values[i] as number).toFixed(2)}`).join(" ")
+    + ` L${x(last).toFixed(2)} ${H} Z`;
+  const end = values[last] as number;
+
+  return (
+    <div className="relative" style={{ height }}>
+      {band && (
+        <div className="absolute inset-x-0" style={{ top: yPct(band[1]), bottom: `calc(100% - ${yPct(band[0])})`,
+                                                     background: colour, opacity: 0.08 }} />
+      )}
+      {zero && <div className="absolute inset-x-0 border-t" style={{ top: yPct(0), borderColor: "#C9C5BC" }} />}
+      {level !== null && level !== undefined && isFinite(level) && (
+        <div className="absolute inset-x-0 border-t border-dashed" style={{ top: yPct(level), borderColor: INK }} />
+      )}
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden
+           className="spark-draw absolute inset-0 h-full w-full overflow-visible"
+           style={{ animationDelay: `${delay}ms` }}>
+        <defs>
+          <linearGradient id={`spark-${gid}`} x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0%" stopColor={colour} stopOpacity={0.2} />
+            <stop offset="100%" stopColor={colour} stopOpacity={0} />
+          </linearGradient>
+        </defs>
+        <path d={area} fill={`url(#spark-${gid})`} />
+        <path d={line} fill="none" stroke={colour} strokeWidth={1.5} strokeLinejoin="round"
+              strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+      </svg>
+      <span className="dot-pop absolute -ml-[3.5px] -mt-[3.5px] h-[7px] w-[7px] rounded-full border border-white"
+            style={{ left: `${x(last)}%`, top: yPct(end), background: colour, animationDelay: `${delay + 850}ms` }} />
     </div>
   );
 }

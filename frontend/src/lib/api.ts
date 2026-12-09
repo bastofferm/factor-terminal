@@ -1161,14 +1161,24 @@ export interface Overview {
   relative_value: {
     run_id: string; created_at: string; data_as_of: string | null;
     regime: RvRegime | null; growth_z: number | null; inflation_z: number | null;
+    /** How each momentum z is read, as the run states it. */
+    growth_how: string | null; inflation_how: string | null;
     vix: { level: number; z: number; pct: number; as_of: string } | null;
     te_total: number | null;
     views: { id: string; label: string; long: string; short: string | null;
              score: number | null; stance: string; act: boolean;
-             value_z: number | null; carry_z: number | null }[];
+             value_z: number | null; carry_z: number | null;
+             trend_z: number | null; macro_z: number | null;
+             /** The weights the composite used; a signal with no reading is absent. */
+             weights: Partial<Record<RvSignalKey, number>> | null;
+             /** The composite's monthly path, oldest first. */
+             history: { from: string | null; to: string | null; score: (number | null)[] | null } | null }[];
     macro: { id: string; label: string; short: string; theme: MacroTheme;
              unit: MacroVariable["unit"]; now: MacroNow | null }[];
     macro_variables: number;
+    /** The last five years of the macro reads, the two momentum z-scores and the
+     *  breakeven, on one month axis. Null on runs stored before the macro history. */
+    spark: { months: string[]; series: Record<string, (number | null)[]> } | null;
   } | null;
 }
 

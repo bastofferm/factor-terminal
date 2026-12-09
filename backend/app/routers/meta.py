@@ -231,6 +231,29 @@ def _jsonb(x):
 # Macro page, the ones a reader would ask about first.
 OVERVIEW_MACRO = ("cpi_yoy", "gdp_yoy", "cfnai", "nfci", "ust_10y", "curve_10y3m", "cape", "vix")
 
+# The monthly paths the Return Forecasts overview draws as small charts: the reads
+# above, the two momentum z-scores the regime is labelled from, and the breakeven.
+# Five years each, cut from the run's macro history; the Macro page has the rest.
+OVERVIEW_SPARK = OVERVIEW_MACRO + ("growth_momentum", "inflation_momentum", "breakeven_10y")
+SPARK_MONTHS = 60
+
+
+def _spark(months: list | None, values: dict | None) -> dict | None:
+    """The last SPARK_MONTHS of each overview series, on one shared month axis.
+
+    Trailing months no series has reached yet are dropped, so the axis ends at the
+    newest observation rather than at a run's empty month-ends. A series keeps its
+    own gaps as nulls: a chart draws them as gaps, never as a line through them.
+    """
+    if not months or not values:
+        return None
+    last = max((i for v in values.values() for i, x in enumerate(v or []) if x is not None), default=-1)
+    if last < 0:
+        return None
+    lo = max(0, last + 1 - SPARK_MONTHS)
+    return {"months": months[lo:last + 1],
+            "series": {k: (v or [])[lo:last + 1] for k, v in values.items()}}
+
 
 @router.get("/overview")
 async def overview() -> dict:
@@ -298,14 +321,27 @@ async def overview() -> dict:
                (SELECT jsonb_agg(jsonb_build_object(
                     'id', v->'id', 'label', v->'label', 'long', v->'long', 'short', v->'short',
                     'score', v->'score', 'stance', v->'stance', 'act', v->'act',
-                    'value_z', v->'signals'->'value'->'z', 'carry_z', v->'signals'->'carry'->'z'))
+                    'value_z', v->'signals'->'value'->'z', 'carry_z', v->'signals'->'carry'->'z',
+                    'trend_z', v->'signals'->'trend'->'z', 'macro_z', v->'signals'->'macro'->'z',
+                    'weights', v->'weights_used',
+                    -- The composite's monthly path, oldest first, as the run stored it.
+                    'history', (SELECT jsonb_build_object(
+                                    'from', min(h->>'month'), 'to', max(h->>'month'),
+                                    'score', jsonb_agg(h->'score' ORDER BY o))
+                                FROM jsonb_array_elements(CASE WHEN jsonb_typeof(v->'history') = 'array'
+                                                            THEN v->'history' ELSE '[]'::jsonb END)
+                                     WITH ORDINALITY AS t(h, o))))
                 FROM jsonb_array_elements(result->'views') v) AS views,
                (SELECT jsonb_agg(jsonb_build_object(
                     'id', m->'id', 'label', m->'label', 'short', m->'short', 'theme', m->'theme',
                     'unit', m->'unit', 'now', m->'now'))
-                FROM jsonb_array_elements(result->'macro_history'->'variables') m) AS macro_now
+                FROM jsonb_array_elements(result->'macro_history'->'variables') m) AS macro_now,
+               (SELECT jsonb_object_agg(m->>'id', m->'values')
+                FROM jsonb_array_elements(result->'macro_history'->'variables') m
+                WHERE m->>'id' = ANY($1::text[])) AS spark_values,
+               result->'macro_history'->'months' AS spark_months
         FROM relative_value_run ORDER BY created_at DESC LIMIT 1
-        """)
+        """, list(OVERVIEW_SPARK))
     relative = None
     if rv:
         macro = _jsonb(rv["macro"]) or {}
@@ -316,11 +352,14 @@ async def overview() -> dict:
             "regime": macro.get("regime") if isinstance(macro.get("regime"), dict) else None,
             "growth_z": (macro.get("growth") or {}).get("z"),
             "inflation_z": (macro.get("inflation") or {}).get("z"),
+            "growth_how": (macro.get("growth") or {}).get("how"),
+            "inflation_how": (macro.get("inflation") or {}).get("how"),
             "vix": macro.get("vix"),
             "te_total": _jsonb(rv["te_total"]),
             "views": _jsonb(rv["views"]) or [],
             "macro": [now[k] for k in OVERVIEW_MACRO if k in now],
             "macro_variables": len(now),
+            "spark": _spark(_jsonb(rv["spark_months"]), _jsonb(rv["spark_values"])),
         }
 
     return {
