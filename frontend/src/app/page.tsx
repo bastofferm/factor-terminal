@@ -21,7 +21,7 @@
  */
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Glyph, GlyphName, Masthead, SERIF, Watermark, useReducedMotion,
 } from "@/components/landing/Landing";
@@ -258,62 +258,146 @@ function todayChips(health: Health | null, ov: Overview | null, span: Span): Chi
 
 /**
  * The latest stored runs in five chips, one per section. Every ten seconds each
- * chip flips to its next reading, one after the other, so the strip shows more
- * than five numbers without growing. Pointing at it, or focusing a chip, holds
- * it still; a reader who asked for less motion gets the readings without the
- * flip. Each chip opens its section.
+ * chip rolls to its next reading, one after the other, so the strip shows more
+ * than five numbers without growing. Each chip opens its section.
+ *
+ * The motion: the strip wipes in left to right and each chip's text rises as
+ * the wipe reaches it; a hairline along the bottom of each chip fills over the
+ * ten seconds, so the next change is never a surprise; the old reading leaves
+ * upwards as the new one comes up from below. Pointing at the strip, focusing
+ * a chip or leaving the tab holds the clock, and the hairlines stop where they
+ * are. A reader who asked for less motion gets the readings changing in place,
+ * with no hairline.
  */
 function Today({ health, ov, span }: { health: Health | null; ov: Overview | null; span: Span }) {
   const chips = useMemo(() => todayChips(health, ov, span), [health, ov, span]);
   const [tick, setTick] = useState(0);
   const [held, setHeld] = useState(false);
+  const [hidden, setHidden] = useState(false);
   const calm = useReducedMotion();
+  const paused = held || hidden;
+
+  // What the hairlines are drawing against: a change in how many readings each
+  // chip has (the API answering) starts the cycle over, bars included.
+  const sig = chips.map((c) => c.facts.length).join(",");
+  const left = useRef(FLIP_MS);
+  const lastSig = useRef(sig);
 
   useEffect(() => {
-    if (held) return;
-    const id = window.setInterval(() => {
-      if (document.visibilityState === "visible") setTick((t) => t + 1);
-    }, FLIP_MS);
-    return () => window.clearInterval(id);
-  }, [held]);
+    const on = () => setHidden(document.visibilityState !== "visible");
+    on();
+    document.addEventListener("visibilitychange", on);
+    return () => document.removeEventListener("visibilitychange", on);
+  }, []);
+
+  // One clock for the strip. Holding it keeps the time already run, so on
+  // release it finishes the cycle rather than starting a new one - which is
+  // what the paused hairlines show.
+  useEffect(() => {
+    if (lastSig.current !== sig) { lastSig.current = sig; left.current = FLIP_MS; }
+    if (paused) return;
+    const start = performance.now();
+    let fired = false;
+    const id = window.setTimeout(() => {
+      fired = true;
+      left.current = FLIP_MS;
+      setTick((t) => t + 1);
+    }, left.current);
+    return () => {
+      window.clearTimeout(id);
+      if (!fired) left.current = Math.max(0, left.current - (performance.now() - start));
+    };
+  }, [paused, tick, sig]);
 
   return (
     <div onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)}
          onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}>
       <div className="mb-2 text-[12.5px] text-navy"><b className="font-semibold">Today</b>, from the latest stored runs</div>
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
-        {chips.map((c, i) => {
-          const k = tick % c.facts.length;
-          const fact = c.facts[k];
-          return (
-            <Link key={c.section} href={c.href}
-                  className="rise group block min-w-0 rounded-lg border border-[#C9CED6] bg-[#DCDFE5] px-3.5 py-2.5
-                             text-[#1F3A5F] shadow-[inset_0_1px_0_rgba(255,255,255,0.55)] transition-colors
-                             [perspective:700px] hover:border-navy3 hover:bg-[#D3D7DF]"
-                  style={{ animationDelay: `${340 + i * 50}ms` }}>
-              <div key={tick} className={calm || tick === 0 ? "" : "chip-flip"}
-                   style={{ animationDelay: `${i * 110}ms` }}>
-                <div className="flex items-baseline justify-between gap-2">
-                  <div className="truncate text-2xs font-medium uppercase tracking-label text-[#3C5A80]">
-                    {fact.label}</div>
-                  {c.facts.length > 1 && (
-                    <div aria-hidden="true" className="flex shrink-0 gap-[3px]">
-                      {c.facts.map((_, j) => (
-                        <span key={j} className={"h-[4px] w-[4px] rounded-full "
-                          + (j === k ? "bg-[#1F3A5F]" : "bg-[#1F3A5F]/25")} />
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <div className="mt-0.5 truncate text-[17px] font-semibold tabular-nums">{fact.value}</div>
-                <div className="truncate text-[10.5px] text-[#3C5A80]" title={fact.hint}>
-                  {fact.hint ?? c.section}</div>
-              </div>
-            </Link>
-          );
-        })}
+      {/* One strip in a muted slate blue, the chips joined by hairlines: the
+          grid's own background shows through the one-pixel gaps. The last chip
+          spans what a short last row leaves, so no gap shows as a block. */}
+      <div className="strip-wipe grid grid-cols-2 gap-px overflow-hidden rounded-md bg-[#6A82A1]
+                      shadow-[0_1px_2px_rgba(42,47,58,0.10)] sm:grid-cols-3 lg:grid-cols-5"
+           style={{ animationDelay: "320ms" }}>
+        {chips.map((c, i) => (
+          <TodayChip key={c.section} c={c} i={i} tick={tick} sig={sig} paused={paused} calm={calm} />
+        ))}
       </div>
     </div>
+  );
+}
+
+function TodayChip({ c, i, tick, sig, paused, calm }: {
+  c: ChipSpec; i: number; tick: number; sig: string; paused: boolean; calm: boolean;
+}) {
+  const n = c.facts.length;
+  const k = tick % n;
+  const cycles = n > 1;
+  const rolling = cycles && !calm && tick > 0;
+  // Each chip turns a beat after the one before it, so the strip reads left to right.
+  const beat = `${i * 110}ms`;
+
+  return (
+    <Link href={c.href}
+          className="group relative flex min-w-0 flex-col overflow-hidden bg-[#4B6587] px-4 pb-3 pt-3
+                     text-white transition-colors duration-200 last:col-span-2 hover:bg-[#536F92]
+                     lg:last:col-span-1">
+      {/* An accent that draws itself across the top on hover. */}
+      <span aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-[2px] origin-left scale-x-0 bg-white/60
+                       transition-transform duration-300 group-hover:scale-x-100" />
+
+      <div className="rise flex flex-1 flex-col" style={{ animationDelay: `${420 + i * 80}ms` }}>
+        {/* The reading. Clipped, so the roll happens inside the chip. */}
+        <div className="relative overflow-hidden">
+          {rolling && (
+            <div key={`out-${tick}`} aria-hidden="true" className="chip-out absolute inset-x-0 top-0"
+                 style={{ animationDelay: beat }}>
+              <Reading fact={c.facts[(tick - 1) % n]} section={c.section} />
+            </div>
+          )}
+          <div key={`in-${tick}`} className={rolling ? "chip-in" : ""} style={{ animationDelay: beat }}>
+            <Reading fact={c.facts[k]} section={c.section} />
+          </div>
+        </div>
+
+        {/* Where the chip goes, and which reading is up. Outside the roll, so
+            they stay put while the reading turns. */}
+        <div className="mt-auto flex items-center justify-between gap-2 pt-2">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-white/85 transition-colors
+                           group-hover:text-white">
+            {c.section}{" "}
+            <span className="inline-block transition-transform duration-200 group-hover:translate-x-1">→</span>
+          </span>
+          {cycles && (
+            <span aria-hidden="true" className="flex shrink-0 items-center gap-[3px]">
+              {c.facts.map((_, j) => (
+                <span key={j} style={{ transitionDelay: beat }}
+                      className={"h-[4px] rounded-full transition-all duration-300 "
+                        + (j === k ? "w-[10px] bg-white" : "w-[4px] bg-white/30")} />
+              ))}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Time to the next reading. */}
+      {cycles && !calm && (
+        <span key={`${tick}-${sig}`} aria-hidden="true"
+              className="chip-timer pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-white/35"
+              style={{ animationDuration: `${FLIP_MS}ms`, animationPlayState: paused ? "paused" : "running" }} />
+      )}
+    </Link>
+  );
+}
+
+function Reading({ fact, section }: { fact: Fact; section: string }) {
+  return (
+    <>
+      <div className="truncate text-2xs font-medium uppercase tracking-label text-[#C3D0E0]">{fact.label}</div>
+      <div className="mt-0.5 truncate text-[17px] font-semibold tabular-nums">{fact.value}</div>
+      <div className="truncate text-[10.5px] text-[#E4EAF2]" title={fact.hint}>{fact.hint ?? section}</div>
+    </>
   );
 }
 
