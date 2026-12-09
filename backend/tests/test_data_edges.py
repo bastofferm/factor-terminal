@@ -8,7 +8,7 @@ on the newest day of every build. Neither is a market fact.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
@@ -90,6 +90,44 @@ def test_a_holiday_is_not_reported():
     c = counts(date(2026, 8, 31), date(2026, 9, 11))
     assert date(2026, 9, 7) not in {d for d, _ in c}
     assert dropped_sessions(c) == []
+
+
+NY = cal.NYSE_TZ
+
+
+def test_todays_session_is_in_progress_until_the_ingest_stores_it():
+    monday = date(2026, 12, 7)
+    assert cal.nyse_in_progress(datetime(2026, 12, 7, 16, 9, tzinfo=NY)) == monday
+    assert cal.nyse_in_progress(datetime(2026, 12, 7, 16, 29, tzinfo=NY)) == monday
+    assert cal.nyse_in_progress(datetime(2026, 12, 7, 16, 30, tzinfo=NY)) is None
+    # The Berlin evening is the New York afternoon: 22:09 CET is 16:09 EST.
+    berlin = datetime(2026, 12, 7, 21, 9, tzinfo=timezone.utc)
+    assert cal.nyse_in_progress(berlin) == monday
+
+
+def test_no_session_is_in_progress_on_a_holiday_or_weekend():
+    assert cal.nyse_in_progress(datetime(2026, 11, 26, 12, 0, tzinfo=NY)) is None
+    assert cal.nyse_in_progress(datetime(2026, 12, 5, 12, 0, tzinfo=NY)) is None
+
+
+def test_the_session_still_being_collected_is_not_reported():
+    """2026-12-07 22:09 Berlin: IGLT.L had closed in London and was stored, every
+    US listing was withheld, and the quorum check called the day dropped."""
+    c = counts(date(2026, 11, 30), date(2026, 12, 7), d1207=1)
+    during = datetime(2026, 12, 7, 16, 9, tzinfo=NY)
+    assert dropped_sessions(c, now=during) == []
+
+
+def test_the_same_day_is_reported_once_it_should_be_complete():
+    c = counts(date(2026, 11, 30), date(2026, 12, 7), d1207=1)
+    after = datetime(2026, 12, 7, 17, 0, tzinfo=NY)
+    assert dropped_sessions(c, now=after) == [(date(2026, 12, 7), 1, 42)]
+
+
+def test_only_today_is_spared_while_it_trades():
+    c = counts(date(2026, 11, 30), date(2026, 12, 7), d1203=5, d1207=1)
+    during = datetime(2026, 12, 7, 16, 9, tzinfo=NY)
+    assert dropped_sessions(c, now=during) == [(date(2026, 12, 3), 5, 42)]
 
 
 def test_window_start_counts_sessions():

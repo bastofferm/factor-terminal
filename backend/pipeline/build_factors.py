@@ -14,7 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import numpy as np
@@ -155,13 +155,19 @@ def quorum(counts: list[tuple[date, int]]) -> int:
     return max(1, int(peak * MIN_CALENDAR_COVERAGE))
 
 
-def dropped_sessions(counts: list[tuple[date, int]]) -> list[tuple[date, int, int]]:
+def dropped_sessions(counts: list[tuple[date, int]],
+                     now: datetime | None = None) -> list[tuple[date, int, int]]:
     """NYSE sessions the quorum drops, from the calendar's first day on.
 
     The quorum is meant to remove holidays. A session that fails it is missing
     data, and dropping it is not neutral: the instruments that did report lose that
     day's return, and those that did not book two days on the next one. That is what
     happened to 2026-09-22. So these are reported, not dropped in silence.
+
+    Today's session is not reported while the ingest still withholds it
+    (calendars.nyse_in_progress): a refresh between the London and New York closes
+    holds the `.L` listings for that day and nothing else, and the next run fills it.
+    It stays off the factor calendar until then, as any short day does.
 
     Returns (date, instruments reporting, quorum).
     """
@@ -172,8 +178,10 @@ def dropped_sessions(counts: list[tuple[date, int]]) -> list[tuple[date, int, in
     kept = [d for d, k in counts if k >= need]
     if not kept:
         return []
+    open_day = calendars.nyse_in_progress(now or datetime.now(timezone.utc))
     return [(d, n.get(d, 0), need)
-            for d in calendars.sessions(kept[0], counts[-1][0]) if n.get(d, 0) < need]
+            for d in calendars.sessions(kept[0], counts[-1][0])
+            if n.get(d, 0) < need and d != open_day]
 
 
 def trading_calendar(cur: Any, warn: bool = True) -> set:

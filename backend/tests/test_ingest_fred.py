@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
-from backend.pipeline.ingest_fred import release_points
+from backend.pipeline.ingest_fred import newest_due, release_points
 
 
 def friday(k: int) -> date:
@@ -38,3 +38,21 @@ def test_two_readings_published_together_keep_the_later_one():
 def test_nothing_is_placed_before_its_own_reference_date():
     obs = [(friday(0), 1.0, friday(0) - timedelta(days=1))]
     assert release_points(obs, lag_days=5)[0][0] >= friday(0)
+
+
+# ---------------------------------------------------------------------------
+# the same-day skip
+# ---------------------------------------------------------------------------
+
+def test_on_a_monday_a_daily_series_is_due_through_friday():
+    """The morning check on 2026-12-07 found 12-03; 12-04 was still to come."""
+    assert newest_due(date(2026, 12, 7)) == date(2026, 12, 4)
+
+
+def test_a_holiday_is_not_due():
+    """The Friday after Thanksgiving: Thursday was shut, so Wednesday is newest."""
+    assert newest_due(date(2026, 11, 27)) == date(2026, 11, 25)
+
+
+def test_midweek_the_previous_day_is_due():
+    assert newest_due(date(2026, 12, 9)) == date(2026, 12, 8)

@@ -281,7 +281,7 @@ FX_FFILL_LIMIT = 5
 KNOWN_DEAD: dict[str, str] = {
     "^TYVIX":    "CBOE discontinued the index in 2020; warehouse holds 1 row",
     "^EVZ":      "stops 2025-03-05",
-    "^VXEEM":    "3 rows only",
+    "^VXEEM":    "Yahoo serves it now and then; 45 of 60 sessions missing since 2026-09-16",
     "LBS=F":     "lumber contract changed; stops 2023-05-15",
     "MATIC-USD": "renamed to POL in 2025-03; stops 2025-03-24",
 }

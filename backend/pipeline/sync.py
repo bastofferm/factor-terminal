@@ -519,6 +519,10 @@ def refresh_coverage(cur: Any) -> int:
 
     A stale instrument silently poisons a covariance matrix, so this is a gate
     rather than a report. `^TYVIX` and `^EVZ` are why it exists.
+
+    seed.KNOWN_DEAD is never live, however recent its last row: Yahoo serves
+    `^VXEEM` now and then, and a bar in the last few days made it live with 45 of
+    its last 60 sessions missing.
     """
     s = get_settings()
     cur.execute(
@@ -532,11 +536,12 @@ def refresh_coverage(cur: Any) -> int:
             first_obs  = cov.f,
             last_obs   = cov.l,
             n_obs      = cov.n,
-            is_live    = (cov.l >= (SELECT d FROM asof) - %s),
+            is_live    = (cov.l >= (SELECT d FROM asof) - %s)
+                         AND i.instrument_id <> ALL(%s),
             updated_at = now()
         FROM cov WHERE cov.instrument_id = i.instrument_id
         """,
-        (s.liveness_stale_days,),
+        (s.liveness_stale_days, list(seed.KNOWN_DEAD)),
     )
     n = cur.rowcount
     return n + refresh_fx_coverage(cur, s.liveness_stale_days)
