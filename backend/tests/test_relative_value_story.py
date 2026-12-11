@@ -247,24 +247,79 @@ def test_unverified_reads_every_string_in_the_story():
     assert story.unverified(s, allowed) == ["4.2"]
 
 
+def _complete(**over) -> dict:
+    """A reply with every section for lead views jp_vs_us_eq and gold, regions us and jp."""
+    reply = {
+        "title": "A title", "punchlines": ["One.", "Two."], "environment": "o",
+        "regions": [{"region": "jp", "read": "j"}, {"region": "us", "read": "u"}],
+        "stories": [{"id": i, "story": "s", "action": "a", "watch": "w"} for i in ("jp_vs_us_eq", "gold")],
+        "portfolio": {"thesis": "t", "valuation": "v", "positioning": "p", "macro_fit": "m",
+                      "actions": ["Hold."]},
+        "quant": {"signals": "s", "macro": "m", "links": "l", "limits": "x"}, "risks": ["r"],
+    }
+    return {**reply, **over}
+
+
 def test_validate_shapes_the_reply():
-    out = story.validate({
-        "title": "A title", "punchlines": "One point. Two points. Three points.",
-        "environment": {"overview": "o", "regions": [{"region": "jp", "read": "j"},
-                                                     {"region": "xx", "read": "?"},
-                                                     {"region": "us", "read": "u"}]},
-        "stories": [{"id": "gold", "story": "g", "action": "a", "watch": "w"},
-                    {"id": "made_up", "story": "x"}, {"id": "jp_vs_us_eq", "story": "j"}],
-        "portfolio": {"thesis": "t", "actions": ["Keep the tilts, e.g. Japan. Fund from cash."]},
-        "quant": {"signals": "s"}, "risks": ["r1", "r2", "r3", "r4", "r5"],
-    }, ["jp_vs_us_eq", "gold"], ["us", "eu", "jp", "em"])
+    out = story.validate(_complete(
+        punchlines="One point. Two points. Three points.",
+        regions=[{"region": "jp", "read": "j"}, {"region": "xx", "read": "?"}, {"region": "us", "read": "u"}],
+        stories=[{"id": "gold", "story": "g", "action": "a", "watch": "w"},
+                 {"id": "made_up", "story": "x"}, {"id": "jp_vs_us_eq", "story": "j", "action": "a",
+                                                    "watch": "w"}],
+        portfolio={**_complete()["portfolio"], "actions": ["Keep the tilts, e.g. Japan. Fund from cash."]},
+        risks=["r1", "r2", "r3", "r4", "r5"],
+    ), ["jp_vs_us_eq", "gold"], ["us", "jp"])
     assert out["punchlines"] == ["One point.", "Two points.", "Three points."]
-    assert [r["region"] for r in out["environment"]["regions"]] == ["us", "jp"]
+    assert out["environment"] == {"overview": "o", "regions": [{"region": "us", "read": "u"},
+                                                               {"region": "jp", "read": "j"}]}
     assert [s["id"] for s in out["stories"]] == ["jp_vs_us_eq", "gold"]
     assert out["portfolio"]["actions"] == ["Keep the tilts, e.g. Japan.", "Fund from cash."]
-    assert len(out["risks"]) == 4 and out["quant"]["macro"] == ""
+    assert len(out["risks"]) == 4
     with pytest.raises(story.StoryError):
         story.validate({"title": "t", "punchlines": ["only one"]}, [], [])
+
+
+def test_validate_reads_the_nested_environment_of_the_earlier_prompt():
+    reply = _complete(environment={"overview": "o", "regions": _complete()["regions"]})
+    del reply["regions"]
+    out = story.validate(reply, ["jp_vs_us_eq", "gold"], ["us", "jp"])
+    assert out["environment"]["overview"] == "o" and len(out["environment"]["regions"]) == 2
+
+
+def test_validate_requires_every_section_the_page_shows():
+    reply = _complete(stories=[_complete()["stories"][0]], regions=[{"region": "us", "read": "u"}],
+                      quant={**_complete()["quant"], "limits": ""}, risks=[])
+    with pytest.raises(story.StoryError) as exc:
+        story.validate(reply, ["jp_vs_us_eq", "gold"], ["us", "jp"])
+    assert str(exc.value) == ("it lacks the read of region jp, the story of gold, quant.limits, "
+                              "the risks")
+    # With no macro history DATA describes no region, so none is required.
+    out = story.validate(_complete(regions=[]), ["jp_vs_us_eq", "gold"], [])
+    assert out["environment"]["regions"] == []
+
+
+def _one_brace_short(reply: dict) -> str:
+    """A reply as deepseek-chat broke it on run fd8a16c504b1 (3 of 40 replies): on
+    one line, with the object holding the regions never closed, so the sections
+    after it nest inside and the reply ends one brace short."""
+    nested = {k: v for k, v in reply.items() if k != "regions"}
+    nested["environment"] = {"overview": reply["environment"], "regions": reply["regions"]}
+    order = ["title", "punchlines", "environment", "stories", "portfolio", "quant", "risks"]
+    s = json.dumps({k: nested[k] for k in order}, separators=(",", ":"))
+    assert s.count(']},"stories"') == 1
+    return s.replace(']},"stories"', '],"stories"')
+
+
+def test_a_reply_one_brace_short_is_named_and_its_mis_nesting_refused():
+    broken = _one_brace_short(_complete())
+    with pytest.raises(story.StoryError, match="ends before every object and list it opened is closed"):
+        story.parse(broken)
+    # Supplying the brace parses, but nests the sections inside the environment.
+    with pytest.raises(story.StoryError, match="the story of jp_vs_us_eq"):
+        story.validate(story.parse(broken + "}"), ["jp_vs_us_eq", "gold"], ["us", "jp"])
+    with pytest.raises(story.StoryError, match=r"Expecting ',' delimiter at character 15 of .*«"):
+        story.parse('{"title": "a" "punchlines": []}')
 
 
 # ---------------------------------------------------------------------------
@@ -275,10 +330,15 @@ GOOD = {
     "title": "Japan leads as the regional tilts net to a US underweight",
     "punchlines": ["The scorecard is overweight Japan on carry at +1.99.",
                    "The regional tilts share SPY as their short leg."],
-    "environment": {"overview": "Growth steady, inflation falling.",
-                    "regions": [{"region": "jp", "read": "The call rate is in the 100th percentile."}]},
+    "environment": "Growth steady, inflation falling.",
+    "regions": [{"region": "jp", "read": "The call rate is in the 100th percentile."},
+                {"region": "eu", "read": "European CAPE sits in the 76th percentile."}],
     "stories": [{"id": "jp_vs_us_eq", "story": "Carry leads.", "action": "Hold the +2.45% tilt.",
-                 "watch": "The BOJ."}],
+                 "watch": "The BOJ."},
+                {"id": "em_vs_us_eq", "story": "Value leads.", "action": "Hold.", "watch": "The dollar."},
+                {"id": "gold", "story": "Trend and carry lean against gold.", "action": "Hold.",
+                 "watch": "Real yields."},
+                {"id": "eu_vs_us_eq", "story": "Trend leads.", "action": "Hold.", "watch": "The ECB."}],
     "portfolio": {"thesis": "t", "valuation": "v", "positioning": "p", "macro_fit": "m",
                   "actions": ["Hold.", "Watch SPY."]},
     "quant": {"signals": "s", "macro": "m", "links": "l", "limits": "x"},
@@ -317,9 +377,9 @@ async def test_an_invented_number_is_sent_back_then_refused(scripted):
     calls, replies = scripted
     bad = json.dumps({**GOOD, "punchlines": ["US equities are 7.7% too dear.", "Two."]})
     replies += [(bad, "stop"), (bad, "stop")]
-    with pytest.raises(story.StoryError) as exc:
+    with pytest.raises(story.StoryError, match="Refused after 2 attempts") as exc:
         await story.write(_run())
-    assert exc.value.unverified == ["7.7"]
+    assert exc.value.unverified == ["7.7"] and len(calls) == 2
     assert "7.7" in calls[1][-1]["content"]
 
 
@@ -329,6 +389,53 @@ async def test_a_cut_off_story_is_refused_at_once(scripted):
     replies.append(('{"title": "half', "length"))
     with pytest.raises(story.StoryError, match="output budget"):
         await story.write(_run())
+
+
+@pytest.mark.asyncio
+async def test_a_reply_one_brace_short_is_drawn_again_not_sent_back(scripted):
+    calls, replies = scripted
+    broken = _one_brace_short(GOOD)
+    replies += [(broken, "stop"), (json.dumps(GOOD), "stop")]
+    out = await story.write(_run())
+    assert out["attempts"] == 2 and len(out["content"]["stories"]) == 4
+    # Shown its broken reply, the model wrote the same structure again; so the
+    # second call is the DATA again with a note, and never the broken reply.
+    assert [m["role"] for m in calls[1]] == ["system", "user", "user"]
+    assert calls[1][:2] == calls[0]
+    assert broken not in json.dumps(calls[1])
+    assert "ends before every object and list it opened is closed" in calls[1][2]["content"]
+
+
+@pytest.mark.asyncio
+async def test_replies_that_never_parse_are_refused_after_three_calls(scripted):
+    calls, replies = scripted
+    replies += [(_one_brace_short(GOOD), "stop")] * story.MAX_CALLS
+    with pytest.raises(story.StoryError, match="Refused after 3 attempts. The reply could not be used: "
+                                               "it is not valid JSON") as exc:
+        await story.write(_run())
+    assert len(calls) == story.MAX_CALLS and exc.value.unverified == []
+
+
+@pytest.mark.asyncio
+async def test_a_redraw_after_an_invented_number_still_names_it(scripted):
+    calls, replies = scripted
+    bad = json.dumps({**GOOD, "punchlines": ["US equities are 7.7% too dear.", "Two."]})
+    replies += [(bad, "stop"), (_one_brace_short(GOOD), "stop"), (json.dumps(GOOD), "stop")]
+    out = await story.write(_run())
+    assert out["attempts"] == 3
+    assert [m["role"] for m in calls[1]] == ["system", "user", "assistant", "user"]
+    assert [m["role"] for m in calls[2]] == ["system", "user", "user"]
+    assert "7.7" in calls[2][2]["content"] and "not valid JSON" in calls[2][2]["content"]
+
+
+@pytest.mark.asyncio
+async def test_a_reply_lacking_a_story_is_drawn_again(scripted):
+    calls, replies = scripted
+    short = json.dumps({**GOOD, "stories": GOOD["stories"][:3]})
+    replies += [(short, "stop"), (json.dumps(GOOD), "stop")]
+    out = await story.write(_run())
+    assert out["attempts"] == 2
+    assert "it lacks the story of eu_vs_us_eq" in calls[1][2]["content"]
 
 
 live = pytest.mark.skipif(

@@ -33,6 +33,15 @@ Numbers are checked as in summarise.py: every number in the reply is looked up
 in the payload, a reply quoting one that is not there is sent back once with the
 offending numbers named, and refused if the second still has one. Barclays'
 CAPE levels stay out of the payload; their percentiles go in.
+
+The reply's shape is checked before its numbers. JSON mode does not hold
+deepseek-chat to valid JSON: about one reply in thirteen came back on a single
+line with the object that held the regions never closed, so everything after it
+nested inside and the reply ended one brace short. The reply is therefore asked
+for flat (no list of objects inside an object) and indented, every section is
+required, and a reply that does not parse or lacks a section is drawn again from
+DATA with a note on what went wrong - never sent back, since shown its own
+broken reply the model writes the same structure again.
 """
 
 from __future__ import annotations
@@ -45,9 +54,10 @@ from datetime import date
 from backend.app.ai import providers
 from backend.app.ai import summarise as sm
 
-MAX_TOKENS = 5000
+MAX_TOKENS = 8000         # deepseek-chat's ceiling; replies run 2,600-3,800 tokens
 TEMPERATURE = 0.1
 TIMEOUT = 300.0           # a long JSON answer from deepseek-chat takes one to two minutes
+MAX_CALLS = 3             # a reply that does not parse is drawn again, beside the numbers' one send-back
 
 LEAD_VIEWS = 4            # at most this many views carry a story
 NOTABLE_Z = 1.0           # a single signal beyond this is pronounced
@@ -683,19 +693,21 @@ ten-year anchor, what the tilts net to once shared legs are added up, how much
 of the risk budget they use, and which macro developments support them and
 which argue against them.
 
-WHAT TO WRITE - one JSON object with exactly these keys
+WHAT TO WRITE - one JSON object with exactly these eight top-level keys, in
+this order, indented two spaces with one key per line
 - title: a headline for the story, at most twelve words, no numbers.
 - punchlines: three to five strings, one sentence each, at most 25 words: the
   points a chief investment officer would repeat. At least one is about the
   portfolio as a whole and one about the macro backdrop.
-- environment: {"overview": two or three sentences on the macro backdrop
-  across regions, "regions": [{"region": "us" | "eu" | "jp" | "em", "read": one
-  or two sentences}] for every region in DATA}.
-- stories: one entry per lead view, in DATA's order: {"id": ..., "story": two or
-  three sentences on the macro story behind the signal - which signals drive it
-  and how the environment supports or contradicts it, "action": one or two
-  sentences on how to act, consistent with pipeline_action, "watch": one
-  sentence on what would change the reading}.
+- environment: a string, two or three sentences on the macro backdrop across
+  regions.
+- regions: [{"region": "us" | "eu" | "jp" | "em", "read": one or two
+  sentences}] for every region in DATA.
+- stories: one entry per lead view, in DATA's order, each with all four keys:
+  {"id": ..., "story": two or three sentences on the macro story behind the
+  signal - which signals drive it and how the environment supports or
+  contradicts it, "action": one or two sentences on how to act, consistent with
+  pipeline_action, "watch": one sentence on what would change the reading}.
 - portfolio: {"thesis": two or three sentences, the portfolio implication in
   brief; "valuation": two or three sentences on the ten-year anchor against the
   tilts; "positioning": two or three sentences on the net exposures, the shared
@@ -732,19 +744,44 @@ def _items(x, n: int, limit: int) -> list[str]:
     return [t for t in (sm._text(s, limit) for s in xs[:n]) if t]
 
 
+def parse(content: str):
+    """The reply as JSON, or a StoryError that says what is wrong with it in words
+    the model can act on - the parser's "line 1 column 11326" is not."""
+    try:
+        return json.loads(content)
+    except json.JSONDecodeError as exc:
+        if exc.pos >= len(content.rstrip()):
+            raise StoryError("it is not valid JSON: it ends before every object and list "
+                             "it opened is closed") from None
+        near = re.sub(r"\s+", " ", content[max(0, exc.pos - 60):exc.pos + 20])
+        raise StoryError(f"it is not valid JSON: {exc.msg} at character {exc.pos + 1} of "
+                         f"{len(content)}, here: «{near}»") from None
+
+
+PORTFOLIO_TEXTS = ("thesis", "valuation", "positioning", "macro_fit")
+QUANT_TEXTS = ("signals", "macro", "links", "limits")
+
+
 def validate(obj, lead_ids: list[str], regions: list[str]) -> dict:
     """The model's JSON in the page's shape: stories in the lead views' order,
-    regions in the page's order, unknown ids dropped, every string capped."""
-    if not isinstance(obj, dict):
-        raise StoryError("the reply is not a JSON object")
-    title = sm._text(obj.get("title"), 140)
-    punchlines = _items(obj.get("punchlines"), 5, 280)
-    if not title or len(punchlines) < 2:
-        raise StoryError("the reply has no title or fewer than two punchlines")
+    regions in the page's order, unknown ids dropped, every string capped.
+    `regions` are those DATA describes; with none, any the reply reads are kept.
 
-    env = obj.get("environment") if isinstance(obj.get("environment"), dict) else {}
+    Every section the page shows is required. A reply that parses but nests
+    its sections in the wrong place - the shape a reply one brace short takes
+    once the brace is supplied - is refused here, not shown with empty
+    sections."""
+    if not isinstance(obj, dict):
+        raise StoryError("it is not a JSON object")
+    # The reply's environment is a string beside a top-level "regions" list. The
+    # nested {"overview", "regions"} an earlier prompt asked for is read too.
+    env = obj.get("environment")
+    if isinstance(env, dict):
+        overview, region_list = env.get("overview"), env.get("regions")
+    else:
+        overview, region_list = env, obj.get("regions")
     reads = {r.get("region"): sm._text(r.get("read"), 640)
-             for r in env.get("regions") or [] if isinstance(r, dict)}
+             for r in region_list or [] if isinstance(r, dict)}
     stories = {}
     for s in obj.get("stories") or []:
         if isinstance(s, dict) and s.get("id") in lead_ids:
@@ -753,18 +790,47 @@ def validate(obj, lead_ids: list[str], regions: list[str]) -> dict:
                                 "watch": sm._text(s.get("watch"), 340)}
     pf = obj.get("portfolio") if isinstance(obj.get("portfolio"), dict) else {}
     qt = obj.get("quant") if isinstance(obj.get("quant"), dict) else {}
-    return {
-        "title": title,
-        "punchlines": punchlines,
-        "environment": {"overview": sm._text(env.get("overview"), 900),
-                        "regions": [{"region": r, "read": reads[r]} for r in regions if reads.get(r)]},
+    out = {
+        "title": sm._text(obj.get("title"), 140),
+        "punchlines": _items(obj.get("punchlines"), 5, 280),
+        "environment": {"overview": sm._text(overview, 900),
+                        "regions": [{"region": r, "read": reads[r]} for r in regions or REGIONS
+                                    if reads.get(r)]},
         "stories": [stories[i] for i in lead_ids if i in stories and stories[i]["story"]],
-        "portfolio": {k: sm._text(pf.get(k), 900) for k in ("thesis", "valuation", "positioning",
-                                                            "macro_fit")}
+        "portfolio": {k: sm._text(pf.get(k), 900) for k in PORTFOLIO_TEXTS}
                      | {"actions": _items(pf.get("actions"), 5, 340)},
-        "quant": {k: sm._text(qt.get(k), 1200) for k in ("signals", "macro", "links", "limits")},
+        "quant": {k: sm._text(qt.get(k), 1200) for k in QUANT_TEXTS},
         "risks": _items(obj.get("risks"), 4, 300),
     }
+    if missing := _missing(out, lead_ids, regions):
+        raise StoryError("it lacks " + ", ".join(missing))
+    return out
+
+
+def _missing(story: dict, lead_ids: list[str], regions: list[str]) -> list[str]:
+    """The sections of a validated story that are empty, named as the prompt names them."""
+    out = []
+    if not story["title"]:
+        out.append("the title")
+    if len(story["punchlines"]) < 2:
+        out.append("at least two punchlines")
+    if not story["environment"]["overview"]:
+        out.append("the environment")
+    have = {r["region"] for r in story["environment"]["regions"]}
+    out += [f"the read of region {r}" for r in regions if r not in have]
+    told = {s["id"]: s for s in story["stories"]}
+    for i in lead_ids:
+        if i not in told:
+            out.append(f"the story of {i}")
+        else:
+            out += [f"the {k} of {i}" for k in ("action", "watch") if not told[i][k]]
+    out += [f"portfolio.{k}" for k in PORTFOLIO_TEXTS if not story["portfolio"][k]]
+    if not story["portfolio"]["actions"]:
+        out.append("portfolio.actions")
+    out += [f"quant.{k}" for k in QUANT_TEXTS if not story["quant"][k]]
+    if not story["risks"]:
+        out.append("the risks")
+    return out
 
 
 def _strings(x) -> list[str]:
@@ -789,14 +855,17 @@ def unverified(story: dict, allowed: set[str]) -> list[str]:
 
 async def write(run: dict, model: str | None = None) -> dict:
     """Ask DeepSeek for the story of one run, check it, and return it with the
-    facts it was built on and the usage. Raises StoryError when the answer fails
-    the checks twice, and providers.LLMError when the call itself fails."""
+    facts it was built on and the usage.
+
+    A reply that does not parse or lacks a section is drawn again from DATA, with
+    a note on what was wrong; a reply quoting a number DATA does not hold is sent
+    back once. Raises StoryError when the numbers fail twice or MAX_CALLS replies
+    could not be used, and providers.LLMError when the call itself fails."""
     model = model or providers.DEFAULT_MODEL
     f = facts(run)
     data = payload(run, f)
     lead_ids = [v["id"] for v in f["lead"]]
-    regions = [r for r in REGIONS if any(x["region"] == r for x in f["macro"]["indicators"])] \
-        or list(REGIONS)
+    regions = [r for r in REGIONS if any(x["region"] == r for x in f["macro"]["indicators"])]
     allowed = sm.allowed_numbers(data)
     messages = [
         {"role": "system", "content": SYSTEM},
@@ -804,9 +873,12 @@ async def write(run: dict, model: str | None = None) -> dict:
                                     + json.dumps(data, indent=1, ensure_ascii=False) + "\n```"},
     ]
     usage = providers.Usage()
-    problem, bad = "", []
-    for attempt in (1, 2):
-        content, finish, u = await providers.complete(messages, model=model, max_tokens=MAX_TOKENS,
+    problem, bad, invented = "", [], []
+    after: list[dict] = []          # what follows DATA on the next call
+    number_rounds = 0
+    for attempt in range(1, MAX_CALLS + 1):
+        content, finish, u = await providers.complete(messages + after, model=model,
+                                                      max_tokens=MAX_TOKENS,
                                                       temperature=TEMPERATURE, timeout=TIMEOUT,
                                                       json_mode=True)
         usage.prompt_tokens += u.prompt_tokens
@@ -821,23 +893,41 @@ async def write(run: dict, model: str | None = None) -> dict:
         if finish == "length":
             raise StoryError("The story ran past the output budget and was cut off; regenerate it.")
         try:
-            story = validate(json.loads(content), lead_ids, regions)
-        except (json.JSONDecodeError, StoryError) as exc:
+            story = validate(parse(content), lead_ids, regions)
+        except StoryError as exc:
+            # Drawn again, not sent back: shown its own reply one brace short and
+            # told where the parser stopped, deepseek-chat wrote the same
+            # structure six times in six. The note says what went wrong instead.
             problem, bad = f"The reply could not be used: {exc}.", []
-        else:
-            bad = unverified(story, allowed)
-            if not bad:
-                return {"content": story, "facts": f, "attempts": attempt, "model": model,
-                        "payload_sha": sm.payload_sha(data),
-                        "usage": {"prompt_tokens": usage.prompt_tokens,
-                                  "cached_tokens": usage.cached_tokens,
-                                  "completion_tokens": usage.completion_tokens}}
-            problem = ("These numbers in the reply are not in DATA: " + ", ".join(bad)
-                       + ". Every number must be quoted from DATA verbatim.")
-        messages += [{"role": "assistant", "content": content},
-                     {"role": "user", "content": problem + " Write the JSON object again, quoting "
-                      "only numbers that appear in DATA, or leaving them out."}]
-    raise StoryError(f"Refused after two attempts. {problem}", bad)
+            after = [{"role": "user", "content": _redraw_note(str(exc), invented)}]
+            continue
+        bad = unverified(story, allowed)
+        if not bad:
+            return {"content": story, "facts": f, "attempts": attempt, "model": model,
+                    "payload_sha": sm.payload_sha(data),
+                    "usage": {"prompt_tokens": usage.prompt_tokens,
+                              "cached_tokens": usage.cached_tokens,
+                              "completion_tokens": usage.completion_tokens}}
+        problem = ("These numbers in the reply are not in DATA: " + ", ".join(bad)
+                   + ". Every number must be quoted from DATA verbatim.")
+        invented += [n for n in bad if n not in invented]
+        number_rounds += 1
+        if number_rounds == 2:
+            break
+        after = [{"role": "assistant", "content": content},
+                 {"role": "user", "content": problem + " Write the JSON object again, quoting "
+                  "only numbers that appear in DATA, or leaving them out."}]
+    raise StoryError(f"Refused after {attempt} attempts. {problem}", bad)
+
+
+def _redraw_note(problem: str, invented: list[str]) -> str:
+    note = (f"An earlier reply to this DATA could not be used: {problem}. Write the whole "
+            "JSON object again: the eight keys of WHAT TO WRITE at the top level, every one "
+            "present, indented two spaces with one key per line, every object and list closed.")
+    if invented:
+        note += (" An earlier reply also quoted numbers that are not in DATA ("
+                 + ", ".join(invented) + "); quote only numbers that appear in DATA.")
+    return note
 
 
 def sha(run: dict) -> str:
