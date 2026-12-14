@@ -109,12 +109,40 @@ def test_unverified_finds_invented_figures_only():
 def test_validate_orders_views_and_drops_unknown_ids():
     out = summarise.validate({"headline": "h", "views": [
         {"id": "eu_vs_us_eq", "read": "b"}, {"id": "made_up", "read": "x"},
-        {"id": "hy_vs_ig", "read": "a"}], "risks": "one", "caveats": ["c1", "c2", "c3", "c4"]},
+        {"id": "hy_vs_ig", "read": "a"}], "classes": "c", "timing": "t", "risks": "one",
+        "caveats": ["c1", "c2", "c3", "c4"]},
         ["hy_vs_ig", "eu_vs_us_eq"])
     assert [v["id"] for v in out["views"]] == ["hy_vs_ig", "eu_vs_us_eq"]
     assert out["risks"] == ["one"] and len(out["caveats"]) == 3
     with pytest.raises(summarise.SummaryError):
         summarise.validate({"views": []}, ["hy_vs_ig"])
+
+
+def test_validate_requires_every_section_the_page_shows():
+    full = {"headline": "h", "views": [{"id": "hy_vs_ig", "read": "a"}, {"id": "eu_vs_us_eq", "read": "b"}],
+            "classes": "c", "timing": "t", "risks": ["r"], "caveats": ["k"]}
+    ids = ["hy_vs_ig", "eu_vs_us_eq"]
+    assert summarise.validate(full, ids)["timing"] == "t"
+    gaps = {**full, "views": [{"id": "hy_vs_ig", "read": "a"}, {"id": "eu_vs_us_eq", "read": "  "}],
+            "timing": "", "risks": [], "caveats": None}
+    with pytest.raises(summarise.SummaryError,
+                       match="it lacks the read of view eu_vs_us_eq, timing, risks, caveats$"):
+        summarise.validate(gaps, ids)
+    # With no caveats in DATA there is nothing to shorten, so none are required.
+    assert summarise.validate({**full, "caveats": []}, ids, caveats=False)["caveats"] == []
+
+
+def _one_brace_short(reply: dict) -> str:
+    """A reply on one line, as deepseek-chat writes the summary, that ends before
+    the object it opened is closed - the AI story's failure (3 of 40 replies)."""
+    return json.dumps(reply, separators=(",", ":"))[:-1]
+
+
+def test_parse_names_where_a_reply_breaks():
+    with pytest.raises(summarise.SummaryError, match="ends before every object and list it opened is closed"):
+        summarise.parse(_one_brace_short({"headline": "h", "views": [{"id": "a", "read": "r"}]}))
+    with pytest.raises(summarise.SummaryError, match=r"Expecting ',' delimiter at character 18 of .*«"):
+        summarise.parse('{"headline": "h" "views": []}')
 
 
 # ---------------------------------------------------------------------------
@@ -172,7 +200,7 @@ async def test_a_second_invented_number_is_refused(scripted):
     _, replies = scripted
     bad = json.dumps({**GOOD, "headline": "European equities return 7.7% a year."})
     replies += [(bad, "stop"), (bad, "stop")]
-    with pytest.raises(summarise.SummaryError) as exc:
+    with pytest.raises(summarise.SummaryError, match="Refused after 2 attempts") as exc:
         await summarise.summarise(_run())
     assert exc.value.unverified == ["7.7"]
 
@@ -182,6 +210,73 @@ async def test_broken_json_gets_a_second_chance(scripted):
     _, replies = scripted
     replies += [("not json", "stop"), (json.dumps(GOOD), "stop")]
     assert (await summarise.summarise(_run()))["attempts"] == 2
+
+
+@pytest.mark.asyncio
+async def test_a_reply_one_brace_short_is_drawn_again_not_sent_back(scripted):
+    calls, replies = scripted
+    broken = _one_brace_short(GOOD)
+    replies += [(broken, "stop"), (json.dumps(GOOD), "stop")]
+    out = await summarise.summarise(_run())
+    assert out["attempts"] == 2 and len(out["content"]["views"]) == 2
+    # Shown its broken reply, the model writes the same structure again; so the
+    # second call is the DATA again with a note, and never the broken reply.
+    assert [m["role"] for m in calls[1]] == ["system", "user", "user"]
+    assert calls[1][:2] == calls[0]
+    assert broken not in json.dumps(calls[1])
+    assert "ends before every object and list it opened is closed" in calls[1][2]["content"]
+
+
+@pytest.mark.asyncio
+async def test_replies_that_never_parse_are_refused_after_three_calls(scripted):
+    calls, replies = scripted
+    replies += [(_one_brace_short(GOOD), "stop")] * 3
+    with pytest.raises(summarise.SummaryError, match="Refused after 3 attempts. The reply could not be "
+                                                     "used: it is not valid JSON") as exc:
+        await summarise.summarise(_run())
+    assert len(calls) == 3 and exc.value.unverified == []
+    assert all([m["role"] for m in c] == ["system", "user", "user"] for c in calls[1:])
+
+
+@pytest.mark.asyncio
+async def test_a_reply_lacking_a_view_is_drawn_again(scripted):
+    calls, replies = scripted
+    short = json.dumps({**GOOD, "views": GOOD["views"][:1]})
+    replies += [(short, "stop"), (json.dumps(GOOD), "stop")]
+    out = await summarise.summarise(_run())
+    assert out["attempts"] == 2 and [v["id"] for v in out["content"]["views"]] == ["hy_vs_ig", "eu_vs_us_eq"]
+    assert [m["role"] for m in calls[1]] == ["system", "user", "user"]
+    assert "it lacks the read of view eu_vs_us_eq" in calls[1][2]["content"]
+
+
+@pytest.mark.asyncio
+async def test_a_reply_lacking_the_timing_is_drawn_again(scripted):
+    calls, replies = scripted
+    replies += [(json.dumps({**GOOD, "timing": ""}), "stop"), (json.dumps(GOOD), "stop")]
+    out = await summarise.summarise(_run())
+    assert out["attempts"] == 2 and out["content"]["timing"] == GOOD["timing"]
+    assert "it lacks timing" in calls[1][2]["content"]
+
+
+@pytest.mark.asyncio
+async def test_a_redraw_after_an_invented_number_still_names_it(scripted):
+    calls, replies = scripted
+    bad = json.dumps({**GOOD, "headline": "European equities return 7.7% a year."})
+    replies += [(bad, "stop"), (_one_brace_short(GOOD), "stop"), (json.dumps(GOOD), "stop")]
+    out = await summarise.summarise(_run())
+    assert out["attempts"] == 3
+    assert [m["role"] for m in calls[1]] == ["system", "user", "assistant", "user"]
+    assert [m["role"] for m in calls[2]] == ["system", "user", "user"]
+    assert "7.7" in calls[2][2]["content"] and "not valid JSON" in calls[2][2]["content"]
+
+
+@pytest.mark.asyncio
+async def test_a_cut_off_summary_is_refused_at_once(scripted):
+    calls, replies = scripted
+    replies.append(('{"headline": "half', "length"))
+    with pytest.raises(summarise.SummaryError, match="cut off"):
+        await summarise.summarise(_run())
+    assert len(calls) == 1
 
 
 @pytest.mark.asyncio

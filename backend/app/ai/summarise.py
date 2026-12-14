@@ -13,12 +13,23 @@ Three things keep it to that.
     verbatim is the easy path. Licensed valuation series are not in it: a view
     valued on Barclays' CAPE passes its z-score and percentile, never the level.
   * Its answer must be one JSON object of a fixed shape, in DeepSeek's JSON mode,
-    and is validated: unknown view ids are dropped, lengths are capped.
+    and is validated: unknown view ids are dropped, lengths are capped, and
+    every section the page shows must be there - the headline, a read of every
+    view, the anchor, the timing, the risks, and the caveats when DATA has any.
   * Every number in the answer is looked up in the payload (`unverified`). The
     prompts in prompts.py ask the model not to compute figures of its own; here
     that is checked mechanically. A reply with a number the payload does not
     contain is sent back once with the offending numbers named, and refused if
     the second reply still has one. A refused summary is never stored or shown.
+
+The reply's shape is checked before its numbers. JSON mode does not hold
+deepseek-chat to valid JSON: the AI story (story.py) got about one reply in
+thirteen back one brace short. The summary's reply is a third of the length
+and one level shallower (a top-level list of {id, read}), and 60 of 60 drawn
+for run fd8a16c504b1 parsed with every section; it is guarded the same way all
+the same. A reply that does not parse or lacks a section is drawn again from
+DATA with a note on what went wrong, up to MAX_CALLS calls in all - never sent
+back, since shown its own broken story the model wrote the same structure again.
 
 Signs are not compared - "fell 0.12" quotes "-0.12" faithfully - and small
 integers are allowed, because "the 12-1 month return" and "three views" are
@@ -34,8 +45,9 @@ from decimal import Decimal, InvalidOperation
 
 from backend.app.ai import providers
 
-MAX_TOKENS = 1600
+MAX_TOKENS = 1600         # replies run 900-1,050 tokens
 TEMPERATURE = 0.1
+MAX_CALLS = 3             # a reply that does not parse is drawn again, beside the numbers' one send-back
 SMALL_INTEGERS = frozenset(str(i) for i in range(13))
 
 SYSTEM = """\
@@ -267,37 +279,72 @@ def _text(x, limit: int) -> str:
     return s if len(s) <= limit else s[:limit - 1].rstrip() + "…"
 
 
-def validate(obj, view_ids: list[str]) -> dict:
+def parse(content: str):
+    """The reply as JSON, or a SummaryError that says what is wrong with it in
+    words the model can act on - the parser's "line 1 column 3301" is not."""
+    try:
+        return json.loads(content)
+    except json.JSONDecodeError as exc:
+        if exc.pos >= len(content.rstrip()):
+            raise SummaryError("it is not valid JSON: it ends before every object and list "
+                               "it opened is closed") from None
+        near = re.sub(r"\s+", " ", content[max(0, exc.pos - 60):exc.pos + 20])
+        raise SummaryError(f"it is not valid JSON: {exc.msg} at character {exc.pos + 1} of "
+                           f"{len(content)}, here: «{near}»") from None
+
+
+def validate(obj, view_ids: list[str], caveats: bool = True) -> dict:
     """The model's JSON in the page's shape: views in the payload's order,
-    unknown ids dropped, every string capped."""
+    unknown ids dropped, every string capped.
+
+    Every section the page shows is required: the headline, a read of every
+    view in `view_ids`, the anchor (classes), the timing, the risks, and the
+    caveats unless `caveats` is false (DATA has none to shorten). A reply that
+    leaves one out is refused here, not shown with a blank."""
     if not isinstance(obj, dict):
-        raise SummaryError("the reply is not a JSON object")
+        raise SummaryError("it is not a JSON object")
     reads: dict[str, str] = {}
     for item in obj.get("views") or []:
         if isinstance(item, dict) and item.get("id") in view_ids:
             reads[item["id"]] = _text(item.get("read"), 360)
-    headline = _text(obj.get("headline"), 420)
-    if not headline:
-        raise SummaryError("the reply has no headline")
 
     def items(key: str) -> list[str]:
         xs = obj.get(key) or []
         xs = xs if isinstance(xs, list) else [xs]
         return [t for t in (_text(x, 240) for x in xs[:3]) if t]
 
-    return {"headline": headline,
-            "views": [{"id": i, "read": reads[i]} for i in view_ids if reads.get(i)],
-            "classes": _text(obj.get("classes"), 420), "timing": _text(obj.get("timing"), 420),
-            "risks": items("risks"), "caveats": items("caveats")}
+    out = {"headline": _text(obj.get("headline"), 420),
+           "views": [{"id": i, "read": reads[i]} for i in view_ids if reads.get(i)],
+           "classes": _text(obj.get("classes"), 420), "timing": _text(obj.get("timing"), 420),
+           "risks": items("risks"), "caveats": items("caveats")}
+    if missing := _missing(out, view_ids, caveats):
+        raise SummaryError("it lacks " + ", ".join(missing))
+    return out
+
+
+def _missing(summary: dict, view_ids: list[str], caveats: bool) -> list[str]:
+    """The sections of a validated summary that are empty, named as the prompt names them."""
+    out = ["the headline"] if not summary["headline"] else []
+    have = {v["id"] for v in summary["views"]}
+    out += [f"the read of view {i}" for i in view_ids if i not in have]
+    out += [k for k in ("classes", "timing", "risks") if not summary[k]]
+    if caveats and not summary["caveats"]:
+        out.append("caveats")
+    return out
 
 
 async def summarise(run: dict, model: str | None = None) -> dict:
     """Ask DeepSeek for the summary of one run, check it, and return it with the
-    usage. Raises SummaryError when the answer fails the checks twice, and
-    providers.LLMError when the call itself fails."""
+    usage.
+
+    A reply that does not parse or lacks a section is drawn again from DATA, with
+    a note on what was wrong; a reply quoting a number DATA does not hold is sent
+    back once. Raises SummaryError when the numbers fail twice or MAX_CALLS replies
+    could not be used, and providers.LLMError when the call itself fails."""
     model = model or providers.DEFAULT_MODEL
     data = payload(run)
     ids = [v["id"] for v in data["views"]]
+    has_caveats = bool(data["caveats"])
     allowed = allowed_numbers(data)
     messages = [
         {"role": "system", "content": SYSTEM},
@@ -305,9 +352,12 @@ async def summarise(run: dict, model: str | None = None) -> dict:
                                     + json.dumps(data, indent=1, ensure_ascii=False) + "\n```"},
     ]
     usage = providers.Usage()
-    problem, bad = "", []
-    for attempt in (1, 2):
-        content, finish, u = await providers.complete(messages, model=model, max_tokens=MAX_TOKENS,
+    problem, bad, invented = "", [], []
+    after: list[dict] = []          # what follows DATA on the next call
+    number_rounds = 0
+    for attempt in range(1, MAX_CALLS + 1):
+        content, finish, u = await providers.complete(messages + after, model=model,
+                                                      max_tokens=MAX_TOKENS,
                                                       temperature=TEMPERATURE, json_mode=True)
         usage.prompt_tokens += u.prompt_tokens
         usage.completion_tokens += u.completion_tokens
@@ -318,21 +368,45 @@ async def summarise(run: dict, model: str | None = None) -> dict:
                 "The model returned no text"
                 + (" - it ran out of output budget, which the reasoning tiers do; set "
                    "DEEPSEEK_MODEL to a non-reasoning model." if finish == "length" else "."))
+        if finish == "length":
+            # Drawn again under the same budget it would be cut again.
+            raise SummaryError("The summary ran past the output budget and was cut off.")
         try:
-            summary = validate(json.loads(content), ids)
-        except (json.JSONDecodeError, SummaryError) as exc:
+            summary = validate(parse(content), ids, has_caveats)
+        except SummaryError as exc:
+            # Drawn again, not sent back: shown its own broken AI story and told
+            # where the parser stopped, deepseek-chat wrote the same structure six
+            # times in six. (A summary cut one brace short did recover when sent
+            # back, six in six; the story's rule is kept for both.) The note says
+            # what went wrong.
             problem, bad = f"The reply could not be used: {exc}.", []
-        else:
-            bad = unverified(summary, allowed)
-            if not bad:
-                return {"content": summary, "attempts": attempt, "model": model,
-                        "payload_sha": payload_sha(data),
-                        "usage": {"prompt_tokens": usage.prompt_tokens,
-                                  "cached_tokens": usage.cached_tokens,
-                                  "completion_tokens": usage.completion_tokens}}
-            problem = ("These numbers in the reply are not in DATA: " + ", ".join(bad)
-                       + ". Every number must be quoted from DATA verbatim.")
-        messages += [{"role": "assistant", "content": content},
-                     {"role": "user", "content": problem + " Write the JSON object again, quoting "
-                      "only numbers that appear in DATA, or leaving them out."}]
-    raise SummaryError(f"Refused after two attempts. {problem}", bad)
+            after = [{"role": "user", "content": _redraw_note(str(exc), invented)}]
+            continue
+        bad = unverified(summary, allowed)
+        if not bad:
+            return {"content": summary, "attempts": attempt, "model": model,
+                    "payload_sha": payload_sha(data),
+                    "usage": {"prompt_tokens": usage.prompt_tokens,
+                              "cached_tokens": usage.cached_tokens,
+                              "completion_tokens": usage.completion_tokens}}
+        problem = ("These numbers in the reply are not in DATA: " + ", ".join(bad)
+                   + ". Every number must be quoted from DATA verbatim.")
+        invented += [n for n in bad if n not in invented]
+        number_rounds += 1
+        if number_rounds == 2:
+            break
+        after = [{"role": "assistant", "content": content},
+                 {"role": "user", "content": problem + " Write the JSON object again, quoting "
+                  "only numbers that appear in DATA, or leaving them out."}]
+    raise SummaryError(f"Refused after {attempt} attempts. {problem}", bad)
+
+
+def _redraw_note(problem: str, invented: list[str]) -> str:
+    note = (f"An earlier reply to this DATA could not be used: {problem}. Write the whole "
+            "JSON object again: the six keys of WHAT TO WRITE (headline, views, classes, "
+            "timing, risks, caveats) at the top level, every one present, a read for every "
+            "view in DATA, every object and list closed.")
+    if invented:
+        note += (" An earlier reply also quoted numbers that are not in DATA ("
+                 + ", ".join(invented) + "); quote only numbers that appear in DATA.")
+    return note
