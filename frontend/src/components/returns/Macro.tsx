@@ -1,10 +1,11 @@
 "use client";
 
 /**
- * The pieces of Return Forecasts > Macro: a tile per macro variable, the region's
- * growth and inflation on four quadrants, the table of how each view's
- * value and carry have moved with each variable, and the two charts that open
- * one cell of it.
+ * The pieces of Return Forecasts > Macro: a tile per macro variable, laid out
+ * by region (a region's five themes) or by topic (one theme across the four
+ * regions), the region's growth and inflation on four quadrants, the table of
+ * how each view's value and carry have moved with each variable, and the two
+ * charts that open one cell of it.
  *
  * The tiles draw their history as inline SVG, like the scorecard's histograms:
  * two dozen Plotly instances to show a line each would cost more than the rest
@@ -20,6 +21,7 @@ import { useMemo, useState } from "react";
 import { Chart, Panel } from "@/components/Chart";
 import { InfoTip } from "@/components/InfoTip";
 import { Toggle } from "@/components/returns/shared";
+import { RegionFlag, ThemeIcon } from "@/components/returns/MacroSymbols";
 import { fz, ordinal } from "@/components/returns/RelativeValue";
 import {
   MacroHistory, MacroPage, MacroRegion, MacroRegionTable, MacroSignalSeries, MacroTheme, MacroVariable,
@@ -138,7 +140,7 @@ export function diff(values: (number | null)[], k: number): (number | null)[] {
  * shaded behind it and a readout under the pointer. Gaps stay gaps.
  */
 function MiniSeries({
-  months, values, colour, width = 240, height = 46, hover, onHover,
+  months, values, colour, width = 240, height = 46, hover, onHover, scale, synced = false,
 }: {
   months: string[];
   values: (number | null)[];
@@ -147,11 +149,15 @@ function MiniSeries({
   height?: number;
   hover: number | null;
   onHover: (i: number | null) => void;
+  /** A range shared with other tiles; by default the line's own. */
+  scale?: { lo: number; hi: number };
+  /** The pointer is shared with other tiles: mark its month even where this line has none. */
+  synced?: boolean;
 }) {
   const n = values.length;
   const finite = values.filter((v): v is number => v !== null && isFinite(v));
   if (finite.length < 2) return <div style={{ height }} />;
-  const lo = Math.min(...finite), hi = Math.max(...finite);
+  const lo = scale?.lo ?? Math.min(...finite), hi = scale?.hi ?? Math.max(...finite);
   const span = hi - lo || 1;
   const pad = 2;
   const x = (i: number) => (i / (n - 1)) * width;
@@ -169,6 +175,7 @@ function MiniSeries({
   let last = n - 1;
   while (last > 0 && (values[last] === null || !isFinite(values[last]!))) last--;
   const h = hover !== null && values[hover] !== null ? hover : null;
+  const cross = synced ? hover : h;
 
   return (
     <svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none"
@@ -190,30 +197,46 @@ function MiniSeries({
       )}
       <path d={d} fill="none" stroke={colour} strokeWidth={1.25} strokeLinejoin="round"
             vectorEffect="non-scaling-stroke" />
-      {h === null
+      {cross === null
         ? <circle cx={x(last)} cy={y(values[last]!)} r={1.8} fill={colour} />
         : <>
-            <line x1={x(h)} x2={x(h)} y1={0} y2={height} stroke="#9AA0AB" strokeWidth={0.75}
+            <line x1={x(cross)} x2={x(cross)} y1={0} y2={height} stroke="#9AA0AB" strokeWidth={0.75}
                   vectorEffect="non-scaling-stroke" />
-            <circle cx={x(h)} cy={y(values[h]!)} r={2} fill={colour} />
+            {h !== null && <circle cx={x(h)} cy={y(values[h]!)} r={2} fill={colour} />}
           </>}
     </svg>
   );
 }
 
+/**
+ * One variable: its name, the reading today (or under the pointer), the change
+ * over twelve months, its line, and where today sits among the months shown.
+ *
+ * On its own a tile keeps its pointer to itself. Given `hover` and `onHover` it
+ * shares one with the tiles beside it, as in a row of the by-topic view: each
+ * then reads the same month, and a tile with no reading that month says so
+ * rather than falling back to today's.
+ */
 function VariableTile({
-  v, months, selected, onSelect,
+  v, months, selected, onSelect, hover: shared, onHover, scale,
 }: {
   v: MacroVariable;
   months: string[];
   selected: boolean;
   onSelect: () => void;
+  hover?: number | null;
+  onHover?: (i: number | null) => void;
+  scale?: { lo: number; hi: number };
 }) {
-  const [hover, setHover] = useState<number | null>(null);
+  const [own, setOwn] = useState<number | null>(null);
+  const synced = onHover !== undefined;
+  const hover = synced ? shared ?? null : own;
+  const setHover = synced ? onHover : setOwn;
+  const at = hover !== null && (synced || v.values[hover] !== null) ? hover : null;
   const colour = THEME_COLOUR[v.theme];
   const now = v.now;
-  const shown = hover !== null && v.values[hover] !== null ? v.values[hover] : now?.value ?? null;
-  const when = hover !== null && v.values[hover] !== null ? months[hover] : now?.as_of;
+  const shown = at !== null ? v.values[at] : now?.value ?? null;
+  const when = at !== null ? months[at] : now?.as_of;
   const tip = [v.label, v.how, v.reading ? `Reading: ${v.reading}.` : null, `Source: ${v.source}.`]
     .filter(Boolean).join("\n");
   return (
@@ -235,7 +258,8 @@ function VariableTile({
         )}
       </div>
       <div className="mt-1">
-        <MiniSeries months={months} values={v.values} colour={colour} hover={hover} onHover={setHover} />
+        <MiniSeries months={months} values={v.values} colour={colour} hover={hover} onHover={setHover}
+                    scale={scale} synced={synced} />
       </div>
       {now && (
         <div className="mt-1 flex items-center gap-1.5" title={`${ordinal(now.pct)} percentile of ${now.n} months since ${monthLabel(now.from)}`}>
@@ -300,6 +324,257 @@ export function MacroDashboard({
       </div>
       {missing.length > 0 && (
         <p className="mt-2 text-[10.5px] text-muted">Not in the database yet, so not shown:{" "}
+          {missing.join(", ")}. The next data refresh fetches them.</p>
+      )}
+    </Panel>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// one theme across the regions
+// ---------------------------------------------------------------------------
+
+/** One measure across the regions: which variable stands for it in each. */
+interface TopicRow {
+  id: string;
+  label: string;
+  /** Where the regions' series differ in definition, scale or sign. */
+  note?: string;
+  ids: Partial<Record<MacroRegion, string>>;
+}
+
+/**
+ * The variables of each theme lined up by what they measure, the most widely
+ * covered first. A row may join series that differ in detail - each
+ * statistician's core, a 10y-3m against a 10y-2y curve - and says so in its
+ * note; series with no counterpart elsewhere get a row of their own. Every
+ * tile is the variable as stored, unchanged, so a row reads the same numbers
+ * as each region's dashboard.
+ */
+const TOPIC_ROWS: Record<MacroTheme, TopicRow[]> = {
+  inflation: [
+    { id: "headline", label: "Consumer prices, y/y", note: "The CPI in the US and Japan, the HICP in the euro area",
+      ids: { us: "cpi_yoy", eu: "eu_hicp_yoy", jp: "jp_cpi_yoy" } },
+    { id: "core", label: "Core consumer prices, y/y",
+      note: "Each statistician's own core; a tile's tooltip gives what it leaves out",
+      ids: { us: "core_cpi_yoy", eu: "eu_core_hicp_yoy", jp: "jp_core_cpi_yoy" } },
+    { id: "producer", label: "Producer prices, y/y", ids: { jp: "jp_cgpi_yoy" } },
+    { id: "breakeven", label: "10y breakeven inflation", ids: { us: "breakeven_10y" } },
+    { id: "momentum", label: "Inflation momentum (scorecard)", ids: { us: "inflation_momentum" } },
+  ],
+  growth: [
+    { id: "gdp", label: "Real GDP, y/y", note: "Quarterly, held through the quarter; EM aggregated with PPP weights",
+      ids: { us: "gdp_yoy", eu: "eu_gdp_yoy", jp: "jp_gdp_yoy", em: "em_gdp_yoy" } },
+    { id: "unemployment", label: "Unemployment rate", ids: { us: "unrate", eu: "eu_unrate", jp: "jp_unrate" } },
+    { id: "production", label: "Industrial production, y/y", ids: { us: "indpro_yoy", jp: "jp_ip_yoy" } },
+    { id: "activity", label: "Composite activity index",
+      note: "Two indices on their own scales: the Chicago Fed's (0 is trend) and the Cabinet Office's "
+        + "coincident index (2020 = 100)",
+      ids: { us: "cfnai", jp: "jp_ci" } },
+    { id: "payrolls", label: "Payrolls, y/y", ids: { us: "payrolls_yoy" } },
+    { id: "exports", label: "Merchandise exports, y/y", ids: { em: "em_exports_yoy" } },
+    { id: "confidence", label: "Consumer confidence", ids: { jp: "jp_conf" } },
+    { id: "momentum", label: "Growth momentum (scorecard)", ids: { us: "growth_momentum" } },
+  ],
+  conditions: [
+    { id: "stress", label: "Financial stress index",
+      note: "Three indices on their own scales: the St. Louis Fed's (0 is average), the ECB's CISS "
+        + "(0 calm, 1 crisis), Japan's in standard units",
+      ids: { us: "stlfsi", eu: "eu_ciss", jp: "jp_fsi" } },
+    { id: "currency", label: "Currency against the dollar, 12-month change",
+      note: "As quoted, so the signs differ: EUR/USD up is a stronger euro; USD/JPY and USD vs EM up a "
+        + "stronger dollar",
+      ids: { eu: "eu_eurusd_12m", jp: "jp_usdjpy_12m", em: "em_usd_12m" } },
+    { id: "nfci", label: "Chicago Fed NFCI", ids: { us: "nfci" } },
+    { id: "vix", label: "Implied equity volatility", ids: { us: "vix" } },
+    { id: "hy", label: "High-yield spread", ids: { us: "hy_oas" } },
+    { id: "emb", label: "EM dollar bonds, 12-month return", ids: { em: "em_bond_12m" } },
+  ],
+  rates: [
+    { id: "policy", label: "Policy rate",
+      note: "Effective fed funds, the ECB deposit rate, the BOJ overnight call rate",
+      ids: { us: "fed_funds", eu: "eu_dfr", jp: "jp_call" } },
+    { id: "2y", label: "2y government yield", note: "The euro area's from the ECB's AAA curve",
+      ids: { us: "ust_2y", eu: "eu_2y", jp: "jp_2y" } },
+    { id: "10y", label: "10y government yield", note: "The euro area's from the ECB's AAA curve",
+      ids: { us: "ust_10y", eu: "eu_10y", jp: "jp_10y" } },
+    { id: "curve", label: "Curve slope", note: "The US curve is 10y − 3m; the euro area's and Japan's 10y − 2y",
+      ids: { us: "curve_10y3m", eu: "eu_curve", jp: "jp_curve" } },
+    { id: "real", label: "10y real yield", ids: { us: "real_10y" } },
+    { id: "term", label: "10y term premium", ids: { us: "term_premium" } },
+    { id: "emb", label: "EM dollar-bond yield", ids: { em: "em_bond_yield" } },
+  ],
+  equity: [
+    { id: "return", label: "12-month total return (USD)", note: "SPY, VGK, EWJ and EEM, all in dollars",
+      ids: { us: "spx_12m", eu: "eu_eq_12m", jp: "jp_eq_12m", em: "em_eq_12m" } },
+    { id: "drawdown", label: "Drawdown",
+      ids: { us: "spx_drawdown", eu: "eu_eq_drawdown", jp: "jp_eq_drawdown", em: "em_eq_drawdown" } },
+    { id: "vol", label: "Realised volatility, 3m",
+      ids: { us: "spx_vol", eu: "eu_eq_vol", jp: "jp_eq_vol", em: "em_eq_vol" } },
+    { id: "cape", label: "CAPE", note: "Shiller's for the S&P 500, Barclays' for the others; EM the median of six",
+      ids: { us: "cape", eu: "eu_cape", jp: "jp_cape", em: "em_cape" } },
+    { id: "earnings", label: "Earnings, y/y", ids: { us: "earnings_yoy" } },
+    { id: "yield", label: "Distribution yield", ids: { em: "em_dist_yield" } },
+  ],
+};
+
+/** A region named in a sentence: "not available for the euro area". */
+const REGION_IN: Record<MacroRegion, string> = {
+  us: "the United States", eu: "the euro area", jp: "Japan", em: "emerging markets",
+};
+
+export type TopicLine = { row: TopicRow; vars: Partial<Record<MacroRegion, MacroVariable>> };
+
+/** A theme's rows with the variables this run stored. A variable the map does
+ *  not name - one added to the backend since - gets a row of its own rather
+ *  than going unseen. */
+export function topicRows(history: MacroHistory, theme: MacroTheme): TopicLine[] {
+  const byId = new Map(history.variables.map((v) => [v.id, v]));
+  const used = new Set<string>();
+  const out: TopicLine[] = [];
+  for (const row of TOPIC_ROWS[theme] ?? []) {
+    const vars: TopicLine["vars"] = {};
+    for (const [r, id] of Object.entries(row.ids) as [MacroRegion, string][]) {
+      const v = byId.get(id);
+      if (v && v.theme === theme && regionOf(v) === r) { vars[r] = v; used.add(id); }
+    }
+    if (Object.keys(vars).length) out.push({ row, vars });
+  }
+  for (const v of history.variables) {
+    if (v.theme !== theme || used.has(v.id)) continue;
+    const r = regionOf(v);
+    out.push({ row: { id: v.id, label: v.label, ids: { [r]: v.id } }, vars: { [r]: v } });
+  }
+  return out;
+}
+
+type TopicScale = "own" | "row";
+
+/** One range for a row's lines, where they share a unit; indices on their own
+ *  scales (the CFNAI and a coincident index) keep their own. */
+function rowRange(vars: MacroVariable[]): { lo: number; hi: number } | undefined {
+  if (vars.length < 2) return undefined;
+  const unit = vars[0].unit;
+  if (unit === "index" || vars.some((v) => v.unit !== unit)) return undefined;
+  let lo = Infinity, hi = -Infinity;
+  for (const v of vars) {
+    for (const x of v.values) {
+      if (x === null || !isFinite(x)) continue;
+      if (x < lo) lo = x;
+      if (x > hi) hi = x;
+    }
+  }
+  return isFinite(lo) && isFinite(hi) ? { lo, hi } : undefined;
+}
+
+const TOPIC_COLS = "grid grid-cols-2 gap-2 sm:grid-cols-4";
+const TOPIC_ROW = "grid grid-cols-[minmax(0,1fr)] gap-2 lg:grid-cols-[150px_minmax(0,1fr)]";
+
+function TopicRowTiles({
+  line, regions, theme, months, scale, selected, onSelect, gapNote,
+}: {
+  line: TopicLine;
+  regions: { id: MacroRegion; label: string }[];
+  theme: MacroTheme;
+  months: string[];
+  scale: TopicScale;
+  selected: string | null;
+  onSelect: (id: string) => void;
+  gapNote: (r: MacroRegion) => string | undefined;
+}) {
+  const [hover, setHover] = useState<number | null>(null);
+  const present = regions.map((r) => line.vars[r.id]).filter((v): v is MacroVariable => !!v);
+  const range = scale === "row" ? rowRange(present) : undefined;
+  return (
+    <div className={TOPIC_ROW}>
+      <div className="border-l-[3px] pl-2" style={{ borderColor: THEME_COLOUR[theme] }}>
+        <div className="text-[12px] font-semibold leading-snug text-navy">{line.row.label}</div>
+        {line.row.note && <div className="mt-0.5 text-[10.5px] leading-snug text-muted">{line.row.note}</div>}
+        {scale === "row" && !range && present.length > 1 && (
+          <div className="mt-0.5 text-[10px] italic text-navy3">each on its own scale</div>
+        )}
+      </div>
+      <div className={TOPIC_COLS}>
+        {regions.map((r) => {
+          const v = line.vars[r.id];
+          return v ? (
+            <VariableTile key={r.id} v={v} months={months} selected={selected === v.id}
+                          onSelect={() => onSelect(v.id)} hover={hover} onHover={setHover} scale={range} />
+          ) : (
+            <div key={r.id} title={gapNote(r.id)}
+                 className="flex min-h-[64px] items-center justify-center rounded border border-dashed border-line/80
+                            px-3 py-2 text-center text-[11px] leading-snug text-muted">
+              Not available for {REGION_IN[r.id] ?? r.label}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * One theme across the regions: a row per measure, a column per region, so a
+ * variable is read across the four economies at once. The tiles are the
+ * regional dashboard's own, the same readings, dates and percentiles; the
+ * pointer is shared along a row, so resting it on one line reads that month in
+ * every region.
+ */
+export function MacroByTopic({
+  history, theme, selected, onSelect,
+}: {
+  history: MacroHistory;
+  theme: MacroTheme;
+  selected: string | null;
+  onSelect: (id: string) => void;
+}) {
+  const [scale, setScale] = useState<TopicScale>("own");
+  const t = history.themes.find((x) => x.id === theme);
+  const regions = regionsOf(history);
+  const lines = topicRows(history, theme);
+  const gaps = (history.gaps ?? []).filter((g) => g.theme === theme);
+  const gapNote = (r: MacroRegion) => gaps.find((g) => g.region === r)?.note;
+  const missing = regions.flatMap((r) => missingIn(history, r.id).map((m) => `${m} (${r.label})`));
+  return (
+    <Panel title={`${t?.label ?? theme} across the regions since ${history.start.slice(0, 4)}`}
+           actions={<Toggle label="Scale" value={scale} onChange={setScale}
+                            options={[["own", "each its own scale"], ["row", "one scale per row"]] as const} />}
+           caption={<>Month-end readings, {monthLabel(history.start)} to {monthLabel(history.end)}: one
+             measure a row, one region a column. The tiles are the ones on each region&apos;s view - the same
+             readings, dates and percentiles - and each tile&apos;s date is its own last reading. The dot under
+             each line is where today sits among that series&apos; months shown; the shaded bands are the market
+             episodes drawn on every chart in the terminal. Rest the pointer on a line to read the same month
+             across its row; click a tile to set it against the views below, which then follow its region.
+             One scale per row puts the lines of a row on a common axis where they share a unit.</>}>
+      <div className="space-y-2.5">
+        <div className={TOPIC_ROW}>
+          <div className="hidden items-end lg:flex">
+            <span className="flex items-center gap-1.5 text-[11px] font-medium"
+                  style={{ color: THEME_COLOUR[theme] }}>
+              <ThemeIcon theme={theme} />{t?.label}
+            </span>
+          </div>
+          <div className={TOPIC_COLS}>
+            {regions.map((r) => (
+              <div key={r.id} className="flex items-center gap-1.5 border-b border-lineSoft px-0.5 pb-1
+                                         text-[11.5px] font-semibold text-navy">
+                <RegionFlag region={r.id} />{r.label}
+              </div>
+            ))}
+          </div>
+        </div>
+        {lines.map((line) => (
+          <TopicRowTiles key={line.row.id} line={line} regions={regions} theme={theme} months={history.months}
+                         scale={scale} selected={selected} onSelect={onSelect} gapNote={gapNote} />
+        ))}
+      </div>
+      {gaps.length > 0 && (
+        <p className="mt-2 text-[10.5px] text-muted">
+          {gaps.map((g) => <span key={g.region}>{regions.find((r) => r.id === g.region)?.label}: {g.note} </span>)}
+        </p>
+      )}
+      {missing.length > 0 && (
+        <p className="mt-1 text-[10.5px] text-muted">Not in the database yet, so not shown:{" "}
           {missing.join(", ")}. The next data refresh fetches them.</p>
       )}
     </Panel>

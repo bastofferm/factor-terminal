@@ -6,11 +6,13 @@
  *
  * Five themes - inflation, growth, financial conditions, interest rates, the
  * equity market - month by month since 2000, each variable a tile with its
- * line. Below them the scorecard's two macro inputs as a path through the
- * growth x inflation plane, and a table of every view's value and carry input
- * against every variable: one correlation per cell, tinted only where it
- * clears the band two unrelated series of that persistence would reach by
- * chance. A cell opens into the two series on one time axis and as a scatter.
+ * line, read by region (one region's five themes) or by topic (one theme's
+ * measures across the four regions, side by side). Below them the scorecard's
+ * two macro inputs as a path through the growth x inflation plane, and a
+ * table of every view's value and carry input against every variable: one
+ * correlation per cell, tinted only where it clears the band two unrelated
+ * series of that persistence would reach by chance. A cell opens into the two
+ * series on one time axis and as a scatter.
  *
  * Everything here is stored with a relative-value run (backend/pipeline/
  * macro.py), so the page shows the same run - the same month, the same
@@ -18,30 +20,58 @@
  * the scores reads the macro releases shown.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { ReactNode, useEffect, useMemo, useState } from "react";
 import { MetricCard, MetricStrip, alignFor } from "@/components/MetricCard";
 import { ChartSkeleton, Panel } from "@/components/Chart";
 import { InfoTip } from "@/components/InfoTip";
 import { LicenceNotes, Toggle } from "@/components/returns/shared";
 import { fz, regimeOf } from "@/components/returns/RelativeValue";
 import {
-  ComovementTable, ComoveScatter, MacroDashboard, Mode, Pick_, RegimePath, SignalAgainstMacro,
-  THEME_COLOUR, fmtChange, fmtLevel, monthLabel, regionOf, regionTable, regionsOf, strongest,
+  ComovementTable, ComoveScatter, MacroByTopic, MacroDashboard, Mode, Pick_, RegimePath, SignalAgainstMacro,
+  THEME_COLOUR, fmtChange, fmtLevel, monthLabel, regionOf, regionTable, regionsOf, strongest, topicRows,
 } from "@/components/returns/Macro";
-import { MacroHistory, MacroPage, MacroRegion, MacroVariable, RvJob, api } from "@/lib/api";
+import { RegionFlag, ThemeIcon } from "@/components/returns/MacroSymbols";
+import { MacroHistory, MacroPage, MacroRegion, MacroTheme, MacroVariable, RvJob, api } from "@/lib/api";
 import { MACRO_METRICS as MM } from "@/lib/macroMetrics";
 import { usePublishSnapshot } from "@/lib/chat-context";
 
 const REGION_IDS: readonly MacroRegion[] = ["us", "eu", "jp", "em"];
+const THEME_IDS: readonly MacroTheme[] = ["inflation", "growth", "conditions", "rates", "equity"];
 
 /** The headline of a theme is its first variable in the region; the two after
- *  it are quoted under it. */
+ *  it are quoted under it. The by-topic strip reads the same headlines, so a
+ *  card shows the same number whichever way the page is read. */
 function headlines(history: MacroHistory, region: MacroRegion) {
   return history.themes.map((t) => {
     const vars = history.variables.filter((v) => v.theme === t.id && regionOf(v) === region);
     const gap = history.gaps?.find((g) => g.region === region && g.theme === t.id);
     return { theme: t, head: vars[0] as MacroVariable | undefined, subs: vars.slice(1, 3), gap };
   });
+}
+
+/** One headline card: a theme in a region. */
+function HeadlineCard({
+  label, head, subs, gap, index, perRow,
+}: ReturnType<typeof headlines>[number] & { label: string; index: number; perRow: number }) {
+  return (
+    <MetricCard align={alignFor(index, perRow)}
+                label={`${label}${head ? ` · ${head.short}` : ""}`}
+                value={head ? fmtLevel(head.now?.value, head) : "—"}
+                sub={head ? <>{fmtChange(head.now?.chg_12m, head)} in 12M · {monthLabel(head.now?.as_of)}
+                  <br />{subs.map((x) => `${x.short} ${fmtLevel(x.now?.value, x)}`).join(" · ")}</>
+                  : gap ? "no current source" : "not stored yet"} />
+  );
+}
+
+/** A tab of the selection panel, with its flag or symbol. */
+function Tab({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button role="tab" aria-selected={on} onClick={onClick}
+            className={"inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-[12px] transition " + (on
+              ? "bg-navy font-medium text-white" : "text-navy hover:bg-lineSoft/60")}>
+      {children}
+    </button>
+  );
 }
 
 export default function MacroPageView() {
@@ -54,13 +84,19 @@ export default function MacroPageView() {
   const [scale, setScale] = useState<"raw" | "z">("raw");
   const [pick, setPick] = useState<Pick_ | null>(null);
   const [region, setRegion] = useState<MacroRegion>("us");
+  // Read by region (the default) or by topic. In the topic view the panels
+  // below the tiles keep a region: the one of the tile last clicked.
+  const [topic, setTopic] = useState<MacroTheme | null>(null);
 
-  // The region is in the hash (#eu, #jp, #em), so a link can open on it. A
-  // change of hash alone does not remount the page, so it is listened for too.
+  // The region or topic is in the hash (#eu, #jp, #em, #inflation, #rates...),
+  // so a link can open on it. A change of hash alone does not remount the page,
+  // so it is listened for too.
   useEffect(() => {
     const read = () => {
-      const h = window.location.hash.slice(1) as MacroRegion;
-      setRegion(REGION_IDS.includes(h) ? h : "us");
+      const h = window.location.hash.slice(1);
+      if (THEME_IDS.includes(h as MacroTheme)) { setTopic(h as MacroTheme); return; }
+      setTopic(null);
+      setRegion(REGION_IDS.includes(h as MacroRegion) ? h as MacroRegion : "us");
     };
     read();
     window.addEventListener("hashchange", read);
@@ -68,7 +104,13 @@ export default function MacroPageView() {
   }, []);
   const chooseRegion = (r: MacroRegion) => {
     setRegion(r);
+    setTopic(null);
     window.history.replaceState(null, "", r === "us" ? " " : `#${r}`);
+    requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));
+  };
+  const chooseTopic = (t: MacroTheme) => {
+    setTopic(t);
+    window.history.replaceState(null, "", `#${t}`);
     requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));
   };
 
@@ -136,12 +178,20 @@ export default function MacroPageView() {
   const top = history && pick ? strongest(history, region, mode, pick.view, pick.signal, 6) : [];
   const regions = history ? regionsOf(history) : [];
   const regionLabel = regions.find((r) => r.id === region)?.label ?? "United States";
+  // A run stored before the regions has the US alone: nothing to set side by side.
+  const byTopic = topic !== null && regions.length > 1;
+  const topicLabel = byTopic ? history?.themes.find((t) => t.id === topic)?.label ?? topic : null;
 
   usePublishSnapshot(page && history ? {
     page_is: "Return Forecasts > Macro: macro variables since 2000 by region (US, euro area, Japan, "
-      + "emerging markets) beside the scorecard views' value and carry",
+      + "emerging markets) or by topic across the regions, beside the scorecard views' value and carry",
     run_id: page.run_id, data_as_of: page.data_as_of,
-    region_shown: regionLabel,
+    view_by: byTopic ? "topic" : "region",
+    topic_shown: topicLabel,
+    topic_rows: byTopic ? topicRows(history, topic!).map(({ row, vars }) => ({
+      measure: row.label, note: row.note ?? null,
+      regions: Object.fromEntries(regions.map((r) => [r.label, vars[r.id]?.id ?? "not available"])) })) : null,
+    region_shown: byTopic ? `${regionLabel} (the panels below the tiles)` : regionLabel,
     regime: regime?.label ?? null,
     growth_momentum_z: page.macro.growth.z, inflation_momentum_z: page.macro.inflation.z,
     // Every region's latest readings, so a question about another region than
@@ -202,35 +252,64 @@ export default function MacroPageView() {
       {page && history && (
         <>
           {regions.length > 1 && (
-            <div className="flex flex-wrap items-center gap-3">
-              <div role="tablist" aria-label="Region" className="inline-flex rounded border border-line bg-white p-0.5">
-                {regions.map((r) => (
-                  <button key={r.id} role="tab" aria-selected={region === r.id} onClick={() => chooseRegion(r.id)}
-                          className={"rounded px-3 py-1 text-[12px] transition " + (region === r.id
-                            ? "bg-navy font-medium text-white" : "text-navy hover:bg-lineSoft/60")}>
-                    {r.label}
-                  </button>
-                ))}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <div className="flex items-center gap-2">
+                <span className="label">By region</span>
+                <div role="tablist" aria-label="Region" className="inline-flex rounded border border-line bg-white p-0.5">
+                  {regions.map((r) => (
+                    <Tab key={r.id} on={!byTopic && region === r.id} onClick={() => chooseRegion(r.id)}>
+                      <RegionFlag region={r.id} onDark={!byTopic && region === r.id} />{r.label}
+                    </Tab>
+                  ))}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="label">By topic</span>
+                <div role="tablist" aria-label="Topic" className="inline-flex rounded border border-line bg-white p-0.5">
+                  {history.themes.map((t) => (
+                    <Tab key={t.id} on={byTopic && topic === t.id} onClick={() => chooseTopic(t.id)}>
+                      <ThemeIcon theme={t.id}
+                                 style={byTopic && topic === t.id ? undefined : { color: THEME_COLOUR[t.id] }} />
+                      {t.label}
+                    </Tab>
+                  ))}
+                </div>
               </div>
               <span className="text-[11px] text-muted">
-                {regions.find((r) => r.id === region)?.note}
+                {byTopic
+                  ? history.themes.find((t) => t.id === topic)?.note
+                  : regions.find((r) => r.id === region)?.note}
               </span>
             </div>
           )}
 
-          <MetricStrip>
-            {headlines(history, region).map(({ theme, head, subs, gap }, i) => (
-              <MetricCard key={theme.id} align={alignFor(i)}
-                          label={`${theme.label}${head ? ` · ${head.short}` : ""}`}
-                          value={head ? fmtLevel(head.now?.value, head) : "—"}
-                          sub={head ? <>{fmtChange(head.now?.chg_12m, head)} in 12M · {monthLabel(head.now?.as_of)}
-                            <br />{subs.map((x) => `${x.short} ${fmtLevel(x.now?.value, x)}`).join(" · ")}</>
-                            : gap ? "no current source" : "not stored yet"} />
-            ))}
-          </MetricStrip>
+          {byTopic ? (
+            <>
+              <div className="grid grid-cols-2 gap-2 overflow-visible lg:grid-cols-4">
+                {regions.map((r, i) => {
+                  const h = headlines(history, r.id).find((x) => x.theme.id === topic)!;
+                  return <HeadlineCard key={r.id} {...h} label={r.label} index={i} perRow={4} />;
+                })}
+              </div>
+              <MacroByTopic history={history} theme={topic!} selected={pick?.variable ?? null}
+                            onSelect={(id) => {
+                              const v = byId[id];
+                              if (v) setRegion(regionOf(v));
+                              setPick((p) => (p ? { ...p, variable: id } : p));
+                            }} />
+            </>
+          ) : (
+            <>
+              <MetricStrip>
+                {headlines(history, region).map((h, i) => (
+                  <HeadlineCard key={h.theme.id} {...h} label={h.theme.label} index={i} perRow={5} />
+                ))}
+              </MetricStrip>
 
-          <MacroDashboard history={history} region={region} selected={pick?.variable ?? null}
-                          onSelect={(id) => setPick((p) => (p ? { ...p, variable: id } : p))} />
+              <MacroDashboard history={history} region={region} selected={pick?.variable ?? null}
+                              onSelect={(id) => setPick((p) => (p ? { ...p, variable: id } : p))} />
+            </>
+          )}
 
           <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
             <RegimePath history={history} region={region} regime={regime} />
