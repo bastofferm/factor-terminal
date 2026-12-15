@@ -34,6 +34,27 @@ function differing(a: Record<string, any>, b: Record<string, any>): string[] {
   return Object.keys(a).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b?.[k]));
 }
 
+// Whether the page opens on the latest stored run, remembered in this browser.
+// Off, the page shows the assumptions and nothing else until the scores are run
+// or the switch is turned back on.
+const SHOW_LATEST_KEY = "rv.showLatestRun";
+
+function readShowLatest(): boolean {
+  try {
+    return window.localStorage.getItem(SHOW_LATEST_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function writeShowLatest(on: boolean) {
+  try {
+    window.localStorage.setItem(SHOW_LATEST_KEY, on ? "1" : "0");
+  } catch {
+    // storage blocked: the switch still works for this visit
+  }
+}
+
 export default function RelativeValuePage() {
   const [defaults, setDefaults] = useState<RvDefaults | null>(null);
   const [result, setResult] = useState<RelativeValueRun | null>(null);
@@ -57,21 +78,61 @@ export default function RelativeValuePage() {
   const [storyError, setStoryError] = useState<string | null>(null);
   const [storyUnverified, setStoryUnverified] = useState<string[]>([]);
 
+  // null until read from this browser's storage after mount
+  const [showLatest, setShowLatest] = useState<boolean | null>(null);
+
+  const clearShown = () => {
+    setResult(null);
+    setSummary(null);
+    setSumError(null);
+    setUnverified([]);
+    setStory(null);
+    setStoryError(null);
+    setStoryUnverified([]);
+    setStoryOpen(false);
+  };
+
+  const showRun = (r: RelativeValueRun | null, d: RvDefaults) => {
+    setResult(r);
+    setSummary(r?.summary ?? null);
+    if (r) {
+      const o: Record<string, number> = {};
+      for (const k of differing(r.assumptions, d.assumptions)) o[k] = r.assumptions[k];
+      setOverrides(o);
+    }
+  };
+
   useEffect(() => {
-    Promise.all([api.rvDefaults(), api.rvLatest()])
+    const show = readShowLatest();
+    setShowLatest(show);
+    Promise.all([api.rvDefaults(), show ? api.rvLatest() : Promise.resolve(null)])
       .then(([d, r]) => {
         setDefaults(d);
-        setResult(r);
-        setSummary(r?.summary ?? null);
-        if (r) {
-          const o: Record<string, number> = {};
-          for (const k of differing(r.assumptions, d.assumptions)) o[k] = r.assumptions[k];
-          setOverrides(o);
-        }
+        showRun(r, d);
       })
       .catch((e) => setError(String(e.message ?? e)))
       .finally(() => setLoading(false));
   }, []);
+
+  const toggleLatest = async () => {
+    const on = !showLatest;
+    setShowLatest(on);
+    writeShowLatest(on);
+    setError(null);
+    if (!on) {
+      clearShown();
+      return;
+    }
+    if (!defaults) return;
+    setLoading(true);
+    try {
+      showRun(await api.rvLatest(), defaults);
+    } catch (e: any) {
+      setError(String(e.message ?? e));
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const effective = useMemo(() => ({ ...(defaults?.assumptions ?? {}), ...overrides }),
                             [defaults, overrides]);
@@ -94,13 +155,11 @@ export default function RelativeValuePage() {
         const j = await api.rvGet(job.job_id);
         setJob(j);
         if (j.status === "succeeded" && j.result) {
+          clearShown();
           setResult(j.result);
-          setSummary(null);
-          setSumError(null);
-          setUnverified([]);
-          setStory(null);
-          setStoryError(null);
-          setStoryUnverified([]);
+          // the run just made is now the latest, and it is shown: the switch says so
+          setShowLatest(true);
+          writeShowLatest(true);
         }
         if (j.status === "failed") setError(j.error);
       } catch (e: any) {
@@ -228,9 +287,11 @@ export default function RelativeValuePage() {
           Signals over one to twelve months beside the ten-year anchor
           {result && <> · data to {result.data_as_of} · run {result.run_id} on {result.created_at?.slice(0, 10)}
             {result.forecast_run && <> · anchor: forecast run {result.forecast_run.run_id} of {result.forecast_run.as_of}</>}</>}
-          {!result && !loading && " · no run yet"}
+          {!result && !loading && (showLatest === false ? " · latest run hidden" : " · no run yet")}
         </span>
         <div className="ml-auto flex items-center gap-2">
+          <LatestRunSwitch on={!!showLatest} onToggle={toggleLatest}
+                           disabled={showLatest === null || loading || running} />
           <button className="btn-ghost min-w-[110px] py-1.5 font-medium" onClick={openStory}
                   disabled={!result || running}
                   title="A macro story around the most pronounced signals of the stored run, with its portfolio implications">
@@ -290,7 +351,14 @@ export default function RelativeValuePage() {
       )}
 
       {loading && <Panel title="Relative value"><ChartSkeleton height={320} /></Panel>}
-      {!loading && !result && !running && (
+      {!loading && !result && !running && showLatest === false && (
+        <Panel title="Latest run hidden">
+          <p className="text-[12px]">The latest stored run, with its summary and AI story, is not shown. Turn
+            on <span className="font-medium">Latest run</span> to show it, or run the scores to make a new
+            one.</p>
+        </Panel>
+      )}
+      {!loading && !result && !running && showLatest !== false && (
         <Panel title="No scores yet">
           <p className="text-[12px]">Nothing has been run. Run the scores to rebuild every view&apos;s signals
             month by month; it takes a few seconds. The ten-year anchor comes from the latest Ten-Year
@@ -319,6 +387,29 @@ export default function RelativeValuePage() {
         </div>
       )}
     </div>
+  );
+}
+
+/** On: the page shows the latest stored run. Off: it shows none until one is run. */
+function LatestRunSwitch({
+  on, onToggle, disabled,
+}: {
+  on: boolean;
+  onToggle: () => void;
+  disabled: boolean;
+}) {
+  return (
+    <button role="switch" aria-checked={on} onClick={onToggle} disabled={disabled}
+            title={on ? "Showing the latest stored run - switch off to hide it"
+                      : "The latest stored run is hidden - switch on to show it"}
+            className="mr-1 inline-flex items-center gap-1.5 text-[11px] text-navy disabled:opacity-50">
+      <span className={"relative inline-block h-4 w-7 rounded-full transition-colors "
+                       + (on ? "bg-navy2" : "bg-line")}>
+        <span className={"absolute left-0.5 top-0.5 h-3 w-3 rounded-full bg-white shadow-sm transition-transform "
+                         + (on ? "translate-x-3" : "translate-x-0")} />
+      </span>
+      Latest run
+    </button>
   );
 }
 
