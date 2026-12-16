@@ -221,6 +221,26 @@ MACRO_LEVELS: list[tuple[str, str, str]] = [
     ("DGEI:EM_POLICY_RATE", "EM policy rate, PPP GDP weights (Dallas Fed DGEI; Macro page)", "percent"),
     ("DGEI:EM_LT_RATE", "EM long-term government yield, PPP GDP weights (Dallas Fed DGEI; Macro page)",
      "percent"),
+    # Gaps nothing published filled as such (2026-12-16): published series that
+    # stand in, and series built from published parts (macro_constructed).
+    ("ECB:SPF_HICP_LT", "Euro area long-term HICP inflation expectation, ECB SPF, quarterly (Macro page)",
+     "percent"),
+    ("BBK:DE_REAL_10Y_EXP",
+     "Germany expected real yield, 10y Bunds less Consensus inflation expectations (Bundesbank; Macro page)",
+     "percent"),
+    ("STOXX:V2TX", "VSTOXX, EURO STOXX 50 implied volatility (STOXX; Macro page)", "index"),
+    ("OECD:EM_CCI_MEDIAN",
+     "EM consumer confidence, median of 7 OECD amplitude-adjusted indices (constructed; Macro page)", "index"),
+    ("OECD:EM_BCI_MEDIAN",
+     "EM business confidence, median of 7 OECD amplitude-adjusted indices (constructed; Macro page)", "index"),
+    ("JSDA:JGBI_REAL_10Y", "Japan 10y real yield, inflation-indexed JGB from JSDA prices (constructed; Macro page)",
+     "percent"),
+    ("JSDA:JP_BEI_10Y", "Japan 10y breakeven, MoF par yield less JGBi real yield (constructed; Macro page)",
+     "percent"),
+    ("JSDA:JP_BBB_SPREAD", "Yen BBB corporate spread, 1-5y, JSDA rating matrix (constructed; Macro page)",
+     "percent"),
+    ("ACM:EA_AAA_TP10", "Euro area 10y term premium, ACM model on the ECB AAA curve (constructed; Macro page)",
+     "percent"),
 ]
 
 # Policy rates for the FX carry approximation. The warehouse has no forward points,
