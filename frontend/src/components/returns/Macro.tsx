@@ -353,26 +353,32 @@ interface TopicRow {
  */
 const TOPIC_ROWS: Record<MacroTheme, TopicRow[]> = {
   inflation: [
-    { id: "headline", label: "Consumer prices, y/y", note: "The CPI in the US and Japan, the HICP in the euro area",
-      ids: { us: "cpi_yoy", eu: "eu_hicp_yoy", jp: "jp_cpi_yoy" } },
+    { id: "headline", label: "Consumer prices, y/y",
+      note: "The CPI in the US and Japan, the HICP in the euro area; EM the Dallas Fed's aggregate, PPP-weighted",
+      ids: { us: "cpi_yoy", eu: "eu_hicp_yoy", jp: "jp_cpi_yoy", em: "em_cpi_yoy" } },
     { id: "core", label: "Core consumer prices, y/y",
       note: "Each statistician's own core; a tile's tooltip gives what it leaves out",
-      ids: { us: "core_cpi_yoy", eu: "eu_core_hicp_yoy", jp: "jp_core_cpi_yoy" } },
-    { id: "producer", label: "Producer prices, y/y", ids: { jp: "jp_cgpi_yoy" } },
+      ids: { us: "core_cpi_yoy", eu: "eu_core_hicp_yoy", jp: "jp_core_cpi_yoy", em: "em_core_cpi_yoy" } },
+    { id: "producer", label: "Producer prices, y/y",
+      note: "Japan's corporate goods prices; EM producer or wholesale prices as each country publishes them",
+      ids: { jp: "jp_cgpi_yoy", em: "em_ppi_yoy" } },
     { id: "breakeven", label: "10y breakeven inflation", ids: { us: "breakeven_10y" } },
     { id: "momentum", label: "Inflation momentum (scorecard)", ids: { us: "inflation_momentum" } },
   ],
   growth: [
     { id: "gdp", label: "Real GDP, y/y", note: "Quarterly, held through the quarter; EM aggregated with PPP weights",
       ids: { us: "gdp_yoy", eu: "eu_gdp_yoy", jp: "jp_gdp_yoy", em: "em_gdp_yoy" } },
-    { id: "unemployment", label: "Unemployment rate", ids: { us: "unrate", eu: "eu_unrate", jp: "jp_unrate" } },
-    { id: "production", label: "Industrial production, y/y", ids: { us: "indpro_yoy", jp: "jp_ip_yoy" } },
+    { id: "unemployment", label: "Unemployment rate",
+      note: "EM each country's own definition, PPP-weighted",
+      ids: { us: "unrate", eu: "eu_unrate", jp: "jp_unrate", em: "em_unrate" } },
+    { id: "production", label: "Industrial production, y/y",
+      ids: { us: "indpro_yoy", jp: "jp_ip_yoy", em: "em_ip_yoy" } },
     { id: "activity", label: "Composite activity index",
       note: "Two indices on their own scales: the Chicago Fed's (0 is trend) and the Cabinet Office's "
         + "coincident index (2020 = 100)",
       ids: { us: "cfnai", jp: "jp_ci" } },
     { id: "payrolls", label: "Payrolls, y/y", ids: { us: "payrolls_yoy" } },
-    { id: "exports", label: "Merchandise exports, y/y", ids: { em: "em_exports_yoy" } },
+    { id: "exports", label: "Real merchandise exports, y/y", ids: { em: "em_exports_yoy" } },
     { id: "confidence", label: "Consumer confidence", ids: { jp: "jp_conf" } },
     { id: "momentum", label: "Growth momentum (scorecard)", ids: { us: "growth_momentum" } },
   ],
@@ -392,12 +398,13 @@ const TOPIC_ROWS: Record<MacroTheme, TopicRow[]> = {
   ],
   rates: [
     { id: "policy", label: "Policy rate",
-      note: "Effective fed funds, the ECB deposit rate, the BOJ overnight call rate",
-      ids: { us: "fed_funds", eu: "eu_dfr", jp: "jp_call" } },
+      note: "Effective fed funds, the ECB deposit rate, the BOJ overnight call rate; EM a PPP-weighted average",
+      ids: { us: "fed_funds", eu: "eu_dfr", jp: "jp_call", em: "em_policy" } },
     { id: "2y", label: "2y government yield", note: "The euro area's from the ECB's AAA curve",
       ids: { us: "ust_2y", eu: "eu_2y", jp: "jp_2y" } },
-    { id: "10y", label: "10y government yield", note: "The euro area's from the ECB's AAA curve",
-      ids: { us: "ust_10y", eu: "eu_10y", jp: "jp_10y" } },
+    { id: "10y", label: "10y government yield",
+      note: "The euro area's from the ECB's AAA curve; EM a PPP-weighted average of long-term yields",
+      ids: { us: "ust_10y", eu: "eu_10y", jp: "jp_10y", em: "em_10y" } },
     { id: "curve", label: "Curve slope", note: "The US curve is 10y − 3m; the euro area's and Japan's 10y − 2y",
       ids: { us: "curve_10y3m", eu: "eu_curve", jp: "jp_curve" } },
     { id: "real", label: "10y real yield", ids: { us: "real_10y" } },
@@ -587,14 +594,14 @@ export function MacroByTopic({
 
 /**
  * Each region's two axes: real GDP against headline consumer prices, both
- * against a year earlier. Emerging markets have no current consumer-price
- * series (see the dashboard's gap note), so no map.
+ * against a year earlier. Emerging markets read the Dallas Fed's aggregates of
+ * both, PPP-weighted. A region without one of the two draws no map.
  */
 const REGIME_SERIES: Record<MacroRegion, { growth: string; inflation: string | null }> = {
   us: { growth: "gdp_yoy", inflation: "cpi_yoy" },
   eu: { growth: "eu_gdp_yoy", inflation: "eu_hicp_yoy" },
   jp: { growth: "jp_gdp_yoy", inflation: "jp_cpi_yoy" },
-  em: { growth: "em_gdp_yoy", inflation: null },
+  em: { growth: "em_gdp_yoy", inflation: "em_cpi_yoy" },
 };
 
 type MapSpan = "12" | "24" | "60" | "120" | "all";

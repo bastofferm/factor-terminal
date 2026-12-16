@@ -31,7 +31,7 @@ _WHAT_IT_DOES: dict[str, str] = {
     "refresh": "The whole chain, started by hand from Operations. It writes no "
                "rows itself — the stages below it do that — and exists so that "
                "pressing the button leaves a record: when it ran, whether it "
-               "was a full rebuild, and how each stage came out. The six jobs "
+               "was a full rebuild, and how each stage came out. The seven jobs "
                "logged around it are its own.",
     "sync_warehouse": "Mirrors the xbrl_sec warehouse into this database over "
                       "postgres_fdw: instrument prices, published reference "
@@ -45,6 +45,11 @@ _WHAT_IT_DOES: dict[str, str] = {
                    "Treasury curve, funding spreads and financial-conditions "
                    "indices. Levels are stored raw and made stationary later, at "
                    "construction time.",
+    "ingest_macro": "Fetches the Macro page's series from their publishers: the "
+                    "Dallas Fed's emerging-market aggregates, euro-area GDP and "
+                    "unemployment from the ECB, Japanese CPI via DBnomics and the "
+                    "Cabinet Office's coincident index. Each series is fetched whole, "
+                    "because the sources revise.",
     "ingest_external": "Loads the hand-downloaded valuation files behind the "
                        "Return Forecasts page: Shiller's monthly US data from 1871, "
                        "Barclays' country CAPE from 1981 and the JST Macrohistory "
@@ -256,7 +261,7 @@ def outcome(run: dict, items: dict) -> str:
     if status == "failed":
         return f"Failed: {run.get('error') or 'no error recorded'}."
 
-    # The refresh has no items of its own: it starts six jobs and each of those
+    # The refresh has no items of its own: it starts seven jobs and each of those
     # counts its own work. Falling through to the generic sentence would have it
     # report "0 items processed, writing 0 rows", which is true and reads as a
     # run that did nothing.
@@ -289,6 +294,7 @@ def outcome(run: dict, items: dict) -> str:
         "sync_warehouse": ("table", "tables"),
         "ingest_yahoo": ("instrument", "instruments"),
         "ingest_fred": ("series", "series"),
+        "ingest_macro": ("series", "series"),
     }.get(job, ("item", "items"))
     noun = singular if ok == 1 else plural
 

@@ -47,7 +47,8 @@ export const MACRO_METRICS: Record<string, Metric> = {
     title: "Growth and inflation on four quadrants",
     what: "The selected region's real GDP growth against its consumer-price inflation, month by "
         + "month: the United States (BEA GDP, CPI), the euro area (Eurostat GDP, HICP) and Japan "
-        + "(Cabinet Office GDP, CPI). Emerging markets have no current consumer-price series.",
+        + "(Cabinet Office GDP, CPI), and emerging markets (the Dallas Fed's GDP and CPI aggregates, "
+        + "PPP-weighted).",
     how: "Both are twelve-month changes; quarterly GDP is held through its quarter. Momentum is "
        + "each one's change over three months, level is each as it stands. The z-score is each "
        + "axis against its average and standard deviation since 2000; the actual scale shows the "
