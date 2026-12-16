@@ -240,6 +240,14 @@ if defined SEED_SRC (
                 ) else (
                     >"%SEED_MARK%" echo !SEED_SRC!
                 )
+                rem The Macro page's series from the Dallas Fed, the ECB, DBnomics
+                rem and the Cabinet Office. Descriptive only: a publisher that is
+                rem down is reported, and the next refresh fetches it again.
+                "%PY%" -m backend.pipeline.ingest_macro >>"%TEMP%\factor_terminal_seed.log" 2>&1
+                if errorlevel 1 (
+                    echo   [*] Fetching some Macro page series failed; the next refresh does it.
+                    echo       Log: %TEMP%\factor_terminal_seed.log
+                )
             )
             echo.
         )

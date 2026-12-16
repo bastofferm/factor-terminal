@@ -51,7 +51,7 @@ def _step(name: str, fn: Callable[[], int], fatal: bool = True) -> bool:
 def run_chain(full: bool = False) -> int:
     """The nightly sequence. Returns the number of stages that failed fatally."""
     from backend.pipeline import (
-        build_factors, ingest_fred, ingest_yahoo, run_diagnostics, sync,
+        build_factors, ingest_fred, ingest_macro, ingest_yahoo, run_diagnostics, sync,
     )
 
     stages: list[tuple[str, Callable[[], int], bool]] = [
@@ -60,6 +60,10 @@ def run_chain(full: bool = False) -> int:
         ("sync_warehouse", lambda: sync.run(full=full, quiet=True), True),
         ("ingest_yahoo", lambda: ingest_yahoo.fetch(full=full, scope="factors"), True),
         ("ingest_fred", lambda: ingest_fred.fetch(full=full), True),
+        # The Macro page's series from the Dallas Fed, the ECB, DBnomics and the
+        # Cabinet Office. Descriptive only, so a publisher that is down warns
+        # rather than stopping the factors.
+        ("ingest_macro", lambda: ingest_macro.fetch(), False),
         # Re-run coverage so the liveness gate sees what the ingests just fetched.
         ("liveness", lambda: sync.run(full=False, quiet=True), True),
         ("build_factors", lambda: build_factors.run(quiet=True), True),

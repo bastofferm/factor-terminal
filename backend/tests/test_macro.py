@@ -192,21 +192,33 @@ def test_history_lines_everything_up_on_one_month_axis():
     assert cm["regions"]["eu"]["cols"] == [] and cm["regions"]["eu"]["changes"]["rho"] == [[]]
     assert cm["cols"] == us["cols"] and cm["changes"] == us["changes"]     # what older pages read
     assert len(h["views"][0]["value"]["raw"]) == n
-    # The EM inflation theme has no source, and says so.
-    assert {(g["region"], g["theme"]) for g in h["gaps"]} == {("em", "inflation")}
+    # Every theme of every region has a source now, so no gap is stated.
+    assert h["gaps"] == []
+
+
+def test_a_stated_gap_shows_only_while_its_theme_is_empty(monkeypatch):
+    monkeypatch.setattr(mh, "GAPS", {("em", "inflation"): "no source"})
+    months = pd.date_range("2000-01-31", "2012-12-31", freq="ME")
+    first = months - pd.offsets.MonthBegin(1)
+    end = months[-1]
+    without = mh.history(mh.variables({}, None, None, {}), [], end)
+    assert without["gaps"] == [{"region": "em", "theme": "inflation", "note": "no source"}]
+    em_cpi = pd.Series(100 * 1.04 ** (np.arange(len(months)) / 12), first)
+    with_cpi = mh.history(mh.variables({"em_cpi": em_cpi}, None, None, {}), [], end)
+    assert with_cpi["gaps"] == []
 
 
 def test_regional_variables_from_their_own_inputs():
     months = pd.date_range("2000-01-31", "2012-12-31", freq="ME")
     n = len(months)
     days = pd.bdate_range("2000-01-03", "2012-12-31")
-    # The ECB rate is stored only on the days it changed; the Cabinet Office CI
-    # is interleaved with a normalised series dated the 1st of each month.
+    # The ECB rate is stored only on the days it changed. Quarterly GDP growth is
+    # dated by the quarter's first month, as FRED dates the US and Japan's.
     ecb = pd.Series([0.03, 0.02], pd.to_datetime(["2003-06-11", "2009-05-13"]))
-    ci_end = pd.Series(np.linspace(90, 110, n), months)
-    ci_first = pd.Series(np.full(n, 50.0), months - pd.offsets.MonthBegin(1))
-    ea_gdp = pd.Series(np.linspace(0.01, 0.02, n // 3), months[2::3][: n // 3])
-    lv = {"ecb": ecb, "jp_ci": pd.concat([ci_end, ci_first]).sort_index(),
+    ci = pd.Series(np.linspace(90, 110, n), months - pd.offsets.MonthBegin(1))
+    quarters = pd.date_range("2000-01-01", periods=n // 3, freq="QS")
+    ea_gdp = pd.Series(np.linspace(0.01, 0.02, n // 3), quarters)
+    lv = {"ecb": ecb, "jp_ci": ci,
           "ea_gdp_yoy": ea_gdp,
           "usd_per_eur": pd.Series(1.1 * 1.02 ** (np.arange(n) / 12), months)}
     cape = {c: pd.Series(float(10 + i), months[60:]) for i, c in enumerate(mh.EM_CAPE)}
@@ -216,10 +228,13 @@ def test_regional_variables_from_their_own_inputs():
     dfr = out["eu_dfr"][1]
     assert dfr.index[0] == pd.Timestamp("2003-06-30")                     # from the first decision
     assert dfr.loc["2005-01-31"] == 0.03 and dfr.loc["2012-12-31"] == 0.02   # held between decisions
-    assert out["jp_ci"][1].min() >= 90                                    # the month-end index only
+    assert out["jp_ci"][1].iloc[0] == 90 and out["jp_ci"][1].index[0] == months[0]
+    # The euro area's quarter is drawn over the same months as the US's: Q1 in
+    # January to March, not March to May.
     gdp = out["eu_gdp_yoy"][1]
-    assert gdp.loc["2000-03-31"] == gdp.loc["2000-05-31"]                 # held through the quarter
-    assert gdp.loc["2000-06-30"] > gdp.loc["2000-05-31"]                  # until the next one
+    assert gdp.index[0] == pd.Timestamp("2000-01-31")
+    assert gdp.loc["2000-01-31"] == gdp.loc["2000-03-31"]                 # held through the quarter
+    assert gdp.loc["2000-04-30"] > gdp.loc["2000-03-31"]                  # until the next one
     assert out["eu_eurusd_12m"][1].iloc[-1] == pytest.approx(0.02, rel=1e-6)
     assert out["eu_eq_12m"][1].dropna().iloc[-1] > 0.07
     assert out["em_cape"][1].iloc[-1] == pytest.approx(12.5)              # median of 10..15
@@ -232,8 +247,9 @@ def test_real_gdp_leads_growth_in_every_region_it_exists():
     each region's growth headline, built the same way from a quarterly level."""
     quarters = pd.date_range("2000-01-01", "2012-10-01", freq="QS")
     level = pd.Series(100 * 1.02 ** (np.arange(len(quarters)) / 4), quarters)
-    out = {v.id: (v, s) for v, s in mh.variables({"us_gdp": level, "jp_gdp": level}, None, {}, {})}
-    for vid, region in (("gdp_yoy", "us"), ("jp_gdp_yoy", "jp")):
+    out = {v.id: (v, s) for v, s in mh.variables({"us_gdp": level, "jp_gdp": level, "em_gdp": level},
+                                                  None, {}, {})}
+    for vid, region in (("gdp_yoy", "us"), ("jp_gdp_yoy", "jp"), ("em_gdp_yoy", "em")):
         v, s = out[vid]
         assert v.region == region and v.theme == "growth" and v.unit == "pct"
         assert s.iloc[-1] == pytest.approx(0.02, rel=1e-9)               # 2% a year, quarter on quarter
@@ -255,3 +271,33 @@ def test_cpi_falls_back_to_shiller_and_says_so():
     assert "Shiller" in var.source
     assert s.dropna().iloc[-1] == pytest.approx(0.03, abs=1e-9)
     assert vars_series["cape"][0].licence == "shiller"
+
+
+def test_emerging_markets_read_the_dallas_fed_aggregates():
+    """Prices, output and exports arrive as the Dallas Fed's indices (2005 = 100)
+    and become year-on-year changes here, as US CPI does; rates arrive in percent
+    and are read as decimals. Each lands in its own theme, the CPI first."""
+    months = pd.date_range("2000-01-31", "2012-12-31", freq="ME")
+    first = months - pd.offsets.MonthBegin(1)
+    n = len(months)
+    idx = lambda g: pd.Series(100 * (1 + g) ** (np.arange(n) / 12), first)
+    lv = {"em_cpi": idx(0.05), "em_core_cpi": idx(0.04), "em_ppi": idx(0.06),
+          "em_ip": idx(0.03), "em_exports": idx(0.08),
+          "em_unrate": pd.Series(0.055, first), "em_policy": pd.Series(0.07, first),
+          "em_lt": pd.Series(0.068, first)}
+    out = {v.id: (v, s) for v, s in mh.variables(lv, None, {}, {})}
+    for vid, g in (("em_cpi_yoy", 0.05), ("em_core_cpi_yoy", 0.04), ("em_ppi_yoy", 0.06),
+                   ("em_ip_yoy", 0.03), ("em_exports_yoy", 0.08)):
+        v, s = out[vid]
+        assert v.region == "em" and v.unit == "pct" and "Dallas Fed" in v.source
+        assert s.dropna().iloc[-1] == pytest.approx(g, rel=1e-9)
+        assert s.dropna().index[0] == months[12]                          # a year of history first
+    assert out["em_unrate"][1].iloc[-1] == pytest.approx(0.055)
+    assert out["em_policy"][0].theme == out["em_10y"][0].theme == "rates"
+    assert out["em_10y"][1].iloc[-1] == pytest.approx(0.068)
+    heads = {}
+    for v in mh._var_list(True):
+        if v.region == "em":
+            heads.setdefault(v.theme, v.id)
+    assert heads["inflation"] == "em_cpi_yoy" and heads["rates"] == "em_policy"
+    assert all(v.region != "em" or not v.source.startswith("Dallas Fed (FRED") for v in mh._var_list(True))

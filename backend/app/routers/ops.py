@@ -110,6 +110,26 @@ STAGES: list[dict[str, Any]] = [
          "Series ids are stored namespaced — FRED:SOFR — matching the warehouse "
          "convention, so the two sources cannot collide on a shared name.",
      ]},
+    {"key": "ingest_macro", "label": "Fetch the Macro page series",
+     "detail": "Emerging-market aggregates from the Dallas Fed, euro-area GDP and "
+               "unemployment from the ECB, Japanese CPI and the coincident index.",
+     "command": "python -m backend.pipeline.ingest_macro",
+     "fatal": False,
+     "reads": "the Dallas Fed's DGEI workbooks, the ECB Data Portal, DBnomics and the "
+              "Cabinet Office's ESRI pages",
+     "writes": "fact_input_level",
+     "body": [
+         "Descriptive series for Return Forecasts > Macro. No factor and no score "
+         "reads them, so a publisher that is down shows as a warning here and does "
+         "not stop the chain.",
+         "They used to come from the warehouse, whose copies of euro-area GDP, "
+         "Japanese CPI and Japan's coincident index had stopped. Emerging-market "
+         "prices, output, unemployment and rates come from the Dallas Fed's "
+         "Database of Global Economic Indicators, which FRED carries only in part.",
+         "Every series is fetched whole and overwritten, because the sources "
+         "revise. They are revised figures dated by the period they describe, not "
+         "first releases.",
+     ]},
     {"key": "liveness", "label": "Re-check coverage",
      "detail": "Recomputes each instrument's last observation and liveness so the "
                "gate sees what the two ingests just fetched.",
@@ -288,9 +308,9 @@ class Refresh:
     async def _record_start(self) -> None:
         """Open a row for the refresh itself.
 
-        Each of the six stages already writes one, which is why Data Health has
+        Each of the seven stages already writes one, which is why Data Health has
         always been able to say what a refresh *did*. What it could not say is
-        that a refresh happened: the six arrive as six unrelated jobs,
+        that a refresh happened: the seven arrive as seven unrelated jobs,
         indistinguishable from the nightly chain or from someone running one
         stage by hand, and a refresh that fell over before its first stage left
         no trace whatsoever.

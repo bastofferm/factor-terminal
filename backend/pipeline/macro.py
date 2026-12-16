@@ -14,7 +14,8 @@ read in the same five themes, as far as the data reaches:
                VIX, the ECB's CISS, a Japanese stress index, each currency's
                twelve-month move against the dollar, EM dollar-bond returns
   rates        the policy rate, the 2y and 10y yield and the curve between them;
-               the US real yield and term premium; the EM dollar-bond yield
+               the US real yield and term premium; the EM policy rate, long-term
+               yield and dollar-bond yield
   equity       the regional fund's twelve-month return, drawdown and realised
                volatility, and its valuation (Shiller's or Barclays' CAPE)
 
@@ -23,17 +24,23 @@ run z-scored - and the correlation of every one with every variable of each
 region, in levels and in twelve-month changes, with the band of
 backend/core/macro.py.
 
-Where the data stops, the page says so rather than substituting. No current
-source on FRED or in the warehouse has EM consumer prices (FRED's OECD and China
-feeds stopped in 2024-25), so the EM inflation theme is a stated gap.
+Where the data stops, the page says so rather than substituting (GAPS, and
+each tile's own last month). Emerging markets are the Dallas Fed's aggregates
+(Database of Global Economic Indicators), PPP GDP weighted like the EM GDP: FRED
+carries only its GDP and exports, and FRED's OECD and China price feeds stopped
+in 2024-25.
 
 Timing. The macro releases (seed.MACRO_LEVELS) are stored revised and dated by
 the period they describe, so a CPI print sits in the month it measures, not the
 one it was published in. That suits a page that describes history; it would
 leak hindsight into anything that traded on it, and nothing does: the
-scorecard's macro signal keeps the NFCI first releases and the breakeven. The
-warehouse series (ECB, Statistics Bureau of Japan, Cabinet Office, BOJ) are only
-as current as the warehouse; each tile shows its own last month.
+scorecard's macro signal keeps the NFCI first releases and the breakeven. FRED's
+series come through ingest_fred. The Dallas Fed's, the ECB's euro-area GDP and
+unemployment, Japanese CPI and the coincident index come from their publishers
+through ingest_macro. The rest of the euro-area and Japanese series (the ECB's
+curve, CISS and deposit rate; the BOJ's and the Ministry of Finance's rates; the
+Japanese stress index) are the AI_Analyst warehouse's and are only as current as
+its last run. Each tile shows its own last month.
 
 Built inside relative_value.run, so the page shows the same run - the same
 assumptions, the same month - as the scorecard.
@@ -63,8 +70,8 @@ SERIES: dict[str, tuple[str, bool]] = {
     # Euro area
     "ea_hicp": ("FRED:CP0000EZCCM086NEST", False),
     "ea_core_hicp": ("FRED:00XEFDEZCCM086NEST", False),
-    "ea_unrate": ("ECB:UNEMPLOYMENT", True),
-    "ea_gdp_yoy": ("ECB:MNA_REAL_GDP_YOY", True),
+    "ea_unrate": ("ECB:UNRATE_EA21", True),
+    "ea_gdp_yoy": ("ECB:REAL_GDP_YOY_EA21", True),
     "ciss": ("ECB:CISS_EA_NEW", False),
     "bund2": ("ECB:BUND_2Y", True), "bund10": ("ECB:BUND_10Y", True),
     "usd_per_eur": ("FRED:DEXUSEU", False),
@@ -75,15 +82,22 @@ SERIES: dict[str, tuple[str, bool]] = {
     "jp_unrate": ("FRED:LRHUTTTTJPM156S", True),
     "jp_ip_yoy": ("FRED:JPNPRINTO01GYSAM", True),
     "jp_gdp": ("FRED:JPNRGDPEXP", False),
-    "jp_ci": ("CAO_JP:CI_COIN", False),
-    "jp_conf": ("CAO_JP:CONS_CONF", False),
+    "jp_ci": ("ESRI:CI_COINCIDENT", False),
+    "jp_conf": ("FRED:CSCICP02JPM460S", False),
     "jp_fsi": ("COMPUTE:JP_FSI", False),
     "jgb2": ("MOF_JP:JGB_2Y", True), "jgb10": ("MOF_JP:JGB_10Y", True),
     "jpy_per_usd": ("FRED:DEXJPUS", False),
     # Emerging markets
     "em_usd": ("FRED:DTWEXEMEGS", False),
-    "em_gdp": ("FRED:DALINTGDP29", False),
-    "em_exports_yoy": ("FRED:DALINTEXP63", True),
+    "em_gdp": ("DGEI:EM_GDP", False),
+    "em_exports": ("DGEI:EM_EXPORTS", False),
+    "em_cpi": ("DGEI:EM_CPI", False),
+    "em_core_cpi": ("DGEI:EM_CORE_CPI", False),
+    "em_ppi": ("DGEI:EM_PPI", False),
+    "em_ip": ("DGEI:EM_IP", False),
+    "em_unrate": ("DGEI:EM_UNRATE", True),
+    "em_policy": ("DGEI:EM_POLICY_RATE", True),
+    "em_lt": ("DGEI:EM_LT_RATE", True),
 }
 
 # The emerging markets with a Barclays CAPE since 2004, the six whose median is
@@ -93,10 +107,11 @@ EM_CAPE = ("China", "India", "Korea", "Taiwan", "Mexico", "South Africa")
 
 REGIONS: tuple[tuple[str, str, str], ...] = (
     ("us", "United States", "FRED, Shiller and the scorecard's own macro inputs"),
-    ("eu", "Euro area", "Eurostat via FRED, the ECB via the warehouse, VGK, Barclays"),
-    ("jp", "Japan", "Statistics Bureau, Cabinet Office and BOJ via the warehouse, FRED, EWJ, "
-                    "Barclays"),
-    ("em", "Emerging markets", "Dallas Fed and the Fed's EM dollar index via FRED, EEM, EMB, "
+    ("eu", "Euro area", "Eurostat via FRED and the ECB Data Portal, the ECB via the warehouse, VGK, "
+                        "Barclays"),
+    ("jp", "Japan", "Statistics Bureau (DBnomics), Cabinet Office, BOJ and Ministry of Finance via the "
+                    "warehouse, FRED, EWJ, Barclays"),
+    ("em", "Emerging markets", "Dallas Fed DGEI, the Fed's EM dollar index via FRED, EEM, EMB, "
                                "Barclays"),
 )
 
@@ -108,12 +123,9 @@ THEMES: tuple[tuple[str, str, str], ...] = (
     ("equity", "Equity market", "The regional index: return, drawdown, volatility, valuation"),
 )
 
-# Themes a region has no current series for, and why.
-GAPS: dict[tuple[str, str], str] = {
-    ("em", "inflation"): "No current source for EM consumer prices: FRED's OECD and China CPI "
-                         "feeds stopped in 2024-25 and the warehouse holds none. The BIS publishes "
-                         "monthly CPI for the major emerging markets and could be added as a feed.",
-}
+# Themes a region has no current series for, and why. Shown only while the theme
+# has no variable at all; none is empty since the Dallas Fed's EM prices (2026-12).
+GAPS: dict[tuple[str, str], str] = {}
 
 
 @dataclass(frozen=True)
@@ -136,6 +148,7 @@ def _var_list(fred_cpi: bool) -> list[Var]:
     cpi_src = ("BLS CPI-U, seasonally adjusted (FRED CPIAUCSL)" if fred_cpi
                else "Shiller's CPI-U, not seasonally adjusted (FRED CPI not stored yet)")
     warehouse = " (AI_Analyst warehouse)"
+    dgei = "Dallas Fed DGEI, PPP GDP weights"
     return [
         # --- United States ---------------------------------------------------
         Var("cpi_yoy", "us", "inflation", "CPI inflation, y/y", "CPI y/y", "pct", cpi_src,
@@ -215,10 +228,12 @@ def _var_list(fred_cpi: bool) -> list[Var]:
             "Eurostat (FRED 00XEFDEZCCM086NEST)",
             "Twelve-month change in HICP excluding energy, food, alcohol and tobacco."),
         Var("eu_gdp_yoy", "eu", "growth", "Real GDP, y/y", "GDP y/y", "pct",
-            "Eurostat via the ECB" + warehouse,
-            "Quarterly real GDP against the same quarter a year earlier, held through the quarter."),
+            "Eurostat via the ECB Data Portal (euro area of 21)",
+            "Quarterly real GDP against the same quarter a year earlier, held through the quarter; "
+            "the euro area as it is now, back-calculated to 1996."),
         Var("eu_unrate", "eu", "growth", "Unemployment rate", "Unemployment", "pct",
-            "Eurostat via the ECB" + warehouse, "Euro-area unemployment rate."),
+            "Eurostat via the ECB Data Portal (euro area of 21)",
+            "Euro-area unemployment rate, aged 15 to 74, seasonally adjusted."),
         Var("eu_ciss", "eu", "conditions", "ECB CISS (systemic stress)", "CISS", "index",
             "ECB" + warehouse, "Composite indicator of stress across money, bond, equity and FX "
             "markets and financial intermediaries, month-end.",
@@ -246,9 +261,9 @@ def _var_list(fred_cpi: bool) -> list[Var]:
 
         # --- Japan --------------------------------------------------------------
         Var("jp_cpi_yoy", "jp", "inflation", "CPI inflation, y/y", "CPI y/y", "pct",
-            "Statistics Bureau of Japan" + warehouse, "Twelve-month change in the national CPI."),
+            "Statistics Bureau of Japan (via DBnomics)", "Twelve-month change in the national CPI."),
         Var("jp_core_cpi_yoy", "jp", "inflation", "CPI ex fresh food and energy, y/y", "Core CPI", "pct",
-            "Statistics Bureau of Japan" + warehouse,
+            "Statistics Bureau of Japan (via DBnomics)",
             "Twelve-month change in CPI excluding fresh food and energy (the BOJ's 'core-core')."),
         Var("jp_cgpi_yoy", "jp", "inflation", "Corporate goods prices, y/y", "CGPI y/y", "pct",
             "Bank of Japan" + warehouse, "Twelve-month change in the BOJ's producer price index."),
@@ -260,10 +275,11 @@ def _var_list(fred_cpi: bool) -> list[Var]:
         Var("jp_unrate", "jp", "growth", "Unemployment rate", "Unemployment", "pct",
             "OECD (FRED LRHUTTTTJPM156S)", "Japan's unemployment rate, seasonally adjusted."),
         Var("jp_ci", "jp", "growth", "Coincident composite index", "CI coinc.", "index",
-            "Cabinet Office" + warehouse, "The Cabinet Office's coincident business-cycle index, "
+            "Cabinet Office (ESRI)", "The Cabinet Office's coincident business-cycle index, "
             "2020 = 100."),
         Var("jp_conf", "jp", "growth", "Consumer confidence", "Confidence", "index",
-            "Cabinet Office" + warehouse, "Consumer confidence index; 50 is neutral."),
+            "Cabinet Office via the OECD (FRED CSCICP02JPM460S)",
+            "Consumer confidence index; 50 is neutral."),
         Var("jp_fsi", "jp", "conditions", "Japan financial stress index", "Stress", "index",
             "computed in the AI_Analyst warehouse", "Market stress across Japanese rates, equities "
             "and the yen, in standard units.", reading="positive: more stress than average"),
@@ -289,12 +305,29 @@ def _var_list(fred_cpi: bool) -> list[Var]:
             "Price over ten-year average real earnings.", licence="barclays"),
 
         # --- Emerging markets -----------------------------------------------------
-        Var("em_gdp_yoy", "em", "growth", "Real GDP, y/y (PPP weights)", "GDP y/y", "pct",
-            "Dallas Fed (FRED DALINTGDP29)", "Emerging-market real GDP aggregated with PPP GDP "
-            "weights, against the same quarter a year earlier, held through the quarter."),
-        Var("em_exports_yoy", "em", "growth", "Merchandise exports, y/y", "Exports y/y", "pct",
-            "Dallas Fed (FRED DALINTEXP63)", "Emerging-market merchandise exports, aggregated with "
-            "nominal GDP weights, against a year earlier."),
+        # The Dallas Fed's aggregates over the emerging economies of its 40, with
+        # PPP GDP weights unless said: an average, so a few high-inflation or
+        # high-rate economies move it more than a median would.
+        Var("em_cpi_yoy", "em", "inflation", "CPI inflation, y/y", "CPI y/y", "pct",
+            dgei, "Twelve-month change in emerging-market consumer prices, aggregated with PPP GDP "
+            "weights."),
+        Var("em_core_cpi_yoy", "em", "inflation", "Core CPI inflation, y/y", "Core CPI",
+            "pct", dgei, "Twelve-month change in emerging-market consumer prices excluding food and "
+            "energy, PPP GDP weights. From 2006."),
+        Var("em_ppi_yoy", "em", "inflation", "Producer prices, y/y", "PPI y/y", "pct",
+            dgei, "Twelve-month change in producer or wholesale prices, as each country publishes "
+            "them, PPP GDP weights."),
+        Var("em_gdp_yoy", "em", "growth", "Real GDP, y/y", "GDP y/y", "pct",
+            dgei, "Emerging-market real GDP aggregated with PPP GDP weights, against the same quarter "
+            "a year earlier, held through the quarter."),
+        Var("em_ip_yoy", "em", "growth", "Industrial production, y/y", "Ind. prod.", "pct",
+            dgei, "Twelve-month change in emerging-market industrial output, PPP GDP weights."),
+        Var("em_unrate", "em", "growth", "Unemployment rate", "Unemployment", "pct",
+            dgei, "Unemployment rates as each country defines them, aggregated with PPP GDP weights. "
+            "India's monthly rate before its monthly survey is the Dallas Fed's estimate. From 2004."),
+        Var("em_exports_yoy", "em", "growth", "Real merchandise exports, y/y", "Exports y/y", "pct",
+            "Dallas Fed DGEI, nominal GDP weights", "Emerging-market merchandise exports in US dollars "
+            "deflated by the US CPI, aggregated with nominal GDP weights, against a year earlier."),
         Var("em_usd_12m", "em", "conditions", "Dollar against EM currencies, 12-month change",
             "USD vs EM", "pct", "Federal Reserve (FRED DTWEXEMEGS)",
             "Twelve-month change in the Fed's nominal EM-economies dollar index.",
@@ -302,6 +335,11 @@ def _var_list(fred_cpi: bool) -> list[Var]:
         Var("em_bond_12m", "em", "conditions", "EM dollar bonds, 12-month return", "EMB 12M", "pct",
             "EMB total return", "Compound total return of the EM dollar sovereign bond fund over "
             "twelve months: spread moves and Treasury moves together."),
+        Var("em_policy", "em", "rates", "Policy rate", "Policy rate", "pct", dgei,
+            "Central-bank policy rates, month-end, aggregated with PPP GDP weights."),
+        Var("em_10y", "em", "rates", "Long-term government yield", "Long yield", "pct",
+            dgei, "Local-currency long-term government bond yields, aggregated with PPP GDP weights. "
+            "From 2006."),
         Var("em_bond_yield", "em", "rates", "EM dollar-bond distribution yield", "EMB yield", "pct",
             "EMB distributions", "Trailing twelve-month distributions over price; no EM sovereign "
             "yield index older than three years is in the database."),
@@ -376,10 +414,6 @@ def variables(levels: dict[str, pd.Series], shiller: pd.DataFrame | None,
 
     fred_cpi = not lv("cpi").dropna().empty
     cpi_yoy = mc.yoy(lv("cpi")) if fred_cpi else mc.yoy(shc("cpi"))
-    ci = lv("jp_ci")
-    # The warehouse interleaves a normalised CI on the 1st of each month with the
-    # 2020=100 index at month-end; only the month-end rows are the index.
-    ci = ci[ci.index.is_month_end] if not ci.empty else ci
     build = {
         # United States
         "cpi_yoy": cpi_yoy,
@@ -429,7 +463,7 @@ def variables(levels: dict[str, pd.Series], shiller: pd.DataFrame | None,
         "jp_gdp_yoy": _quarterly(mc.yoy(lv("jp_gdp"))),
         "jp_ip_yoy": mc.monthly(lv("jp_ip_yoy")),
         "jp_unrate": mc.monthly(lv("jp_unrate")),
-        "jp_ci": mc.monthly(ci),
+        "jp_ci": mc.monthly(lv("jp_ci")),
         "jp_conf": mc.monthly(lv("jp_conf")),
         "jp_fsi": mc.monthly(lv("jp_fsi")),
         "jp_usdjpy_12m": mc.yoy(lv("jpy_per_usd")),
@@ -442,8 +476,15 @@ def variables(levels: dict[str, pd.Series], shiller: pd.DataFrame | None,
         "jp_eq_vol": mc.realised_vol(fund("EWJ"), 63),
         "jp_cape": mc.monthly(cape.get("Japan")),
         # Emerging markets
+        "em_cpi_yoy": mc.yoy(lv("em_cpi")),
+        "em_core_cpi_yoy": mc.yoy(lv("em_core_cpi")),
+        "em_ppi_yoy": mc.yoy(lv("em_ppi")),
         "em_gdp_yoy": _quarterly(mc.yoy(lv("em_gdp"))),
-        "em_exports_yoy": mc.monthly(lv("em_exports_yoy")),
+        "em_ip_yoy": mc.yoy(lv("em_ip")),
+        "em_unrate": mc.monthly(lv("em_unrate")),
+        "em_exports_yoy": mc.yoy(lv("em_exports")),
+        "em_policy": mc.monthly(lv("em_policy")),
+        "em_10y": mc.monthly(lv("em_lt")),
         "em_usd_12m": mc.yoy(lv("em_usd")),
         "em_bond_12m": mc.trailing_return(fund("EMB"), 12),
         "em_bond_yield": mc.monthly(income.get("EMB")),
@@ -557,9 +598,13 @@ def history(vars_series: list[tuple[Var, pd.Series]], views: list[ViewSeries],
             "publication dates. Fine for reading history; nothing in the scores uses them. A single "
             "month a release skipped (US CPI in October 2025, the federal shutdown) is filled from "
             "its neighbours before a year-on-year change is taken.",
-            "Series from the AI_Analyst warehouse (ECB, Statistics Bureau of Japan, Cabinet Office, "
-            "BOJ) are only as current as the warehouse; each tile shows its own last month. "
-            "Quarterly GDP is held through its quarter.",
+            "The ECB's curve, CISS and deposit rate, the BOJ's and Ministry of Finance's rates and the "
+            "Japanese stress index come from the AI_Analyst warehouse and are only as current as its last "
+            "run; each tile shows its own last month. Quarterly GDP is dated by the quarter's first month "
+            "and held through the quarter.",
+            "Emerging markets are the Dallas Fed's aggregates (Database of Global Economic Indicators), "
+            "with PPP GDP weights like the EM GDP: averages, which a few high-inflation or high-rate "
+            "economies move more than a median would.",
             "Regional equity readings are the dollar-listed funds (VGK, EWJ, EEM): returns in "
             "dollars, currency included.",
             "Value and carry are the raw inputs the scorecard z-scores: the same series, cut to "
