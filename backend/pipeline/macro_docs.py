@@ -448,7 +448,8 @@ DOCS: dict[str, tuple[str, str, str]] = {
         "par yield at m years on the same day; a month with fewer than five such bonds is left out. "
         "Example, 15 December 2026: 26, 17, 4, 9 and 1 bonds at spreads of 0.98, 1.05, 0.95, 0.88 and "
         "0.74 points weigh to 0.98 points over 57 bonds. Thin, so its make-up moves; R&I has the most "
-        "BBB issues of the four agencies."),
+        "BBB issues of the four agencies. An average, not a median: in 2009 a few distressed BBB "
+        "issuers pulled it to 7.7 points (August); since 2014 it has stayed between about 0.4 and 1.3."),
     "jp_call": (
         "published",
         "The Bank of Japan's uncollateralised overnight call rate, daily: the rate the BOJ targets, "
