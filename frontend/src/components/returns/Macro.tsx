@@ -518,7 +518,12 @@ const TOPIC_ROWS: Record<MacroTheme, TopicRow[]> = {
     { id: "producer", label: "Producer prices, y/y",
       note: "Japan's corporate goods prices; EM producer or wholesale prices as each country publishes them",
       ids: { jp: "jp_cgpi_yoy", em: "em_ppi_yoy" } },
-    { id: "breakeven", label: "10y breakeven inflation", ids: { us: "breakeven_10y" } },
+    { id: "breakeven", label: "10y breakeven inflation",
+      note: "Market breakevens: TIPS for the US; Japan constructed from inflation-indexed JGB prices",
+      ids: { us: "breakeven_10y", jp: "jp_breakeven_10y" } },
+    { id: "expectations", label: "Long-term inflation expectations (survey)",
+      note: "The ECB's survey of professional forecasters, about five years ahead: a survey, not a breakeven",
+      ids: { eu: "eu_infl_exp_lt" } },
     { id: "momentum", label: "Inflation momentum (scorecard)", ids: { us: "inflation_momentum" } },
   ],
   growth: [
@@ -530,12 +535,16 @@ const TOPIC_ROWS: Record<MacroTheme, TopicRow[]> = {
     { id: "production", label: "Industrial production, y/y",
       ids: { us: "indpro_yoy", jp: "jp_ip_yoy", em: "em_ip_yoy" } },
     { id: "activity", label: "Composite activity index",
-      note: "Two indices on their own scales: the Chicago Fed's (0 is trend) and the Cabinet Office's "
-        + "coincident index (2020 = 100)",
-      ids: { us: "cfnai", jp: "jp_ci" } },
+      note: "On their own scales: the Chicago Fed's (0 is trend), the Cabinet Office's coincident index "
+        + "(2020 = 100); EM business confidence, a survey (median of seven OECD indices, 100 = long-run "
+        + "average; constructed)",
+      ids: { us: "cfnai", jp: "jp_ci", em: "em_bus_conf" } },
     { id: "payrolls", label: "Payrolls, y/y", ids: { us: "payrolls_yoy" } },
     { id: "exports", label: "Real merchandise exports, y/y", ids: { em: "em_exports_yoy" } },
-    { id: "confidence", label: "Consumer confidence", ids: { jp: "jp_conf" } },
+    { id: "confidence", label: "Consumer confidence",
+      note: "Japan's Cabinet Office index (50 neutral); EM the median of seven OECD indices (100 = long-run "
+        + "average; constructed)",
+      ids: { jp: "jp_conf", em: "em_cons_conf" } },
     { id: "momentum", label: "Growth momentum (scorecard)", ids: { us: "growth_momentum" } },
   ],
   conditions: [
@@ -548,8 +557,11 @@ const TOPIC_ROWS: Record<MacroTheme, TopicRow[]> = {
         + "stronger dollar",
       ids: { eu: "eu_eurusd_12m", jp: "jp_usdjpy_12m", em: "em_usd_12m" } },
     { id: "nfci", label: "Chicago Fed NFCI", ids: { us: "nfci" } },
-    { id: "vix", label: "Implied equity volatility", ids: { us: "vix" } },
-    { id: "hy", label: "High-yield spread", ids: { us: "hy_oas" } },
+    { id: "vix", label: "Implied equity volatility", note: "The VIX on the S&P 500, the VSTOXX on the EURO STOXX 50",
+      ids: { us: "vix", eu: "eu_vstoxx" } },
+    { id: "hy", label: "High-yield spread",
+      note: "Japan has no high-yield market: its tile is a BBB spread, the lowest grade with one (constructed)",
+      ids: { us: "hy_oas", jp: "jp_bbb_spread" } },
     { id: "emb", label: "EM dollar bonds, 12-month return", ids: { em: "em_bond_12m" } },
   ],
   rates: [
@@ -563,8 +575,14 @@ const TOPIC_ROWS: Record<MacroTheme, TopicRow[]> = {
       ids: { us: "ust_10y", eu: "eu_10y", jp: "jp_10y", em: "em_10y" } },
     { id: "curve", label: "Curve slope", note: "The US curve is 10y − 3m; the euro area's and Japan's 10y − 2y",
       ids: { us: "curve_10y3m", eu: "eu_curve", jp: "jp_curve" } },
-    { id: "real", label: "10y real yield", ids: { us: "real_10y" } },
-    { id: "term", label: "10y term premium", ids: { us: "term_premium" } },
+    { id: "real", label: "10y real yield",
+      note: "US TIPS and Japan's inflation-indexed JGB are traded (Japan constructed from prices); the euro "
+        + "area's is the Bundesbank's expected real Bund yield, from a survey",
+      ids: { us: "real_10y", eu: "eu_real_10y", jp: "jp_real_10y" } },
+    { id: "term", label: "10y term premium",
+      note: "The New York Fed's ACM for the US; the same model estimated here on the ECB AAA curve "
+        + "(constructed, from 2004)",
+      ids: { us: "term_premium", eu: "eu_term_premium" } },
     { id: "emb", label: "EM dollar-bond yield", ids: { em: "em_bond_yield" } },
   ],
   equity: [

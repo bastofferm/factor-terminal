@@ -98,6 +98,16 @@ SERIES: dict[str, tuple[str, bool]] = {
     "em_unrate": ("DGEI:EM_UNRATE", True),
     "em_policy": ("DGEI:EM_POLICY_RATE", True),
     "em_lt": ("DGEI:EM_LT_RATE", True),
+    # Stand-ins and constructions for gaps (ingest_macro, macro_constructed).
+    "ea_spf_lt": ("ECB:SPF_HICP_LT", True),
+    "de_real_exp": ("BBK:DE_REAL_10Y_EXP", True),
+    "v2tx": ("STOXX:V2TX", False),
+    "em_cci": ("OECD:EM_CCI_MEDIAN", False),
+    "em_bci": ("OECD:EM_BCI_MEDIAN", False),
+    "jp_real10": ("JSDA:JGBI_REAL_10Y", True),
+    "jp_bei10": ("JSDA:JP_BEI_10Y", True),
+    "jp_bbb": ("JSDA:JP_BBB_SPREAD", True),
+    "ea_tp10": ("ACM:EA_AAA_TP10", True),
 }
 
 # The emerging markets with a Barclays CAPE since 2004, the six whose median is
@@ -107,11 +117,11 @@ EM_CAPE = ("China", "India", "Korea", "Taiwan", "Mexico", "South Africa")
 
 REGIONS: tuple[tuple[str, str, str], ...] = (
     ("us", "United States", "FRED, Shiller and the scorecard's own macro inputs"),
-    ("eu", "Euro area", "Eurostat via FRED and the ECB Data Portal, the ECB via the warehouse, VGK, "
-                        "Barclays"),
+    ("eu", "Euro area", "Eurostat via FRED and the ECB Data Portal, the ECB via the warehouse, the "
+                        "Bundesbank, STOXX, VGK, Barclays"),
     ("jp", "Japan", "Statistics Bureau (DBnomics), Cabinet Office, BOJ and Ministry of Finance via the "
-                    "warehouse, FRED, EWJ, Barclays"),
-    ("em", "Emerging markets", "Dallas Fed DGEI, the Fed's EM dollar index via FRED, EEM, EMB, "
+                    "warehouse, JSDA, FRED, EWJ, Barclays"),
+    ("em", "Emerging markets", "Dallas Fed DGEI, the OECD, the Fed's EM dollar index via FRED, EEM, EMB, "
                                "Barclays"),
 )
 
@@ -227,6 +237,11 @@ def _var_list(fred_cpi: bool) -> list[Var]:
         Var("eu_core_hicp_yoy", "eu", "inflation", "Core HICP inflation, y/y", "Core HICP", "pct",
             "Eurostat (FRED 00XEFDEZCCM086NEST)",
             "Twelve-month change in HICP excluding energy, food, alcohol and tobacco."),
+        Var("eu_infl_exp_lt", "eu", "inflation", "Long-term inflation expectations (ECB SPF)", "SPF long-term",
+            "pct", "ECB Survey of Professional Forecasters (ECB Data Portal SPF/Q.U2.HICP.POINT.LT.Q.AVG)",
+            "Forecasters' average expectation of euro-area HICP inflation about five years ahead, "
+            "quarterly, held through the quarter. A survey: the euro area has no free market breakeven "
+            "with history, so this stands beside the US breakeven and is not one."),
         Var("eu_gdp_yoy", "eu", "growth", "Real GDP, y/y", "GDP y/y", "pct",
             "Eurostat via the ECB Data Portal (euro area of 21)",
             "Quarterly real GDP against the same quarter a year earlier, held through the quarter; "
@@ -241,6 +256,9 @@ def _var_list(fred_cpi: bool) -> list[Var]:
         Var("eu_eurusd_12m", "eu", "conditions", "Euro against the dollar, 12-month change",
             "EUR/USD 12M", "pct", "Federal Reserve H.10 (FRED DEXUSEU)",
             "Twelve-month change in dollars per euro.", reading="positive: euro stronger"),
+        Var("eu_vstoxx", "eu", "conditions", "VSTOXX", "VSTOXX", "index", "STOXX (VSTOXX daily history)",
+            "Implied volatility of the EURO STOXX 50 over the next 30 days, month-end: the euro "
+            "area's VIX."),
         Var("eu_dfr", "eu", "rates", "ECB deposit facility rate", "ECB depo", "pct",
             "ECB" + warehouse, "The ECB's policy rate since 2019's corridor, held between decisions."),
         Var("eu_2y", "eu", "rates", "AAA 2y yield", "2y AAA", "pct", "ECB AAA curve" + warehouse,
@@ -249,6 +267,17 @@ def _var_list(fred_cpi: bool) -> list[Var]:
             "The ECB's fitted AAA euro-area government yield at ten years."),
         Var("eu_curve", "eu", "rates", "Curve, 10y − 2y", "10y−2y", "pct", "ECB AAA curve" + warehouse,
             "Slope of the AAA curve.", reading="negative: inverted"),
+        Var("eu_real_10y", "eu", "rates", "10y expected real yield, Germany (Bundesbank)", "10y real (exp.)",
+            "pct", "Deutsche Bundesbank (BBSEI.M.ERZ.GVB.DE._Z.R10XX)",
+            "The yield on 10-year Bunds less the Consensus Economics forecast of German inflation over "
+            "the same ten years, as the Bundesbank computes it: an expected real yield from a survey, "
+            "not a traded one like TIPS."),
+        Var("eu_term_premium", "eu", "rates", "10y term premium (ACM method, constructed)", "Term prem.", "pct",
+            "Constructed: the Adrian-Crump-Moench model of the New York Fed's US premium, estimated here "
+            "on the ECB's AAA curve (Svensson parameters) from September 2004",
+            "The AAA 10y yield in excess of the short rates the model expects over the bond's life. "
+            "The level depends on the window the model is estimated over (on US data a 1990 start "
+            "instead of 1961 reads about 0.7pp higher); its changes are robust."),
         Var("eu_eq_12m", "eu", "equity", "European equities, 12-month return (USD)", "VGK 12M", "pct",
             "VGK total return", "Compound total return of the FTSE Europe fund over twelve months, "
             "in dollars."),
@@ -267,6 +296,12 @@ def _var_list(fred_cpi: bool) -> list[Var]:
             "Twelve-month change in CPI excluding fresh food and energy (the BOJ's 'core-core')."),
         Var("jp_cgpi_yoy", "jp", "inflation", "Corporate goods prices, y/y", "CGPI y/y", "pct",
             "Bank of Japan" + warehouse, "Twelve-month change in the BOJ's producer price index."),
+        Var("jp_breakeven_10y", "jp", "inflation", "10y breakeven inflation (constructed)", "Breakeven", "pct",
+            "Constructed: the yield of the 10y JGB maturing nearest the longest inflation-indexed JGB, "
+            "less that bond's real yield, both from the same day's JSDA prices (MoF coupons)",
+            "The inflation the JGB market prices over about nine to ten years, plus risk and liquidity "
+            "premia: inflation-indexed JGBs are about 1% of JGBs. The pairing is the Ministry of "
+            "Finance's own. From 2019, the first issue whose coupon is in the data."),
         Var("jp_gdp_yoy", "jp", "growth", "Real GDP, y/y", "GDP y/y", "pct",
             "Cabinet Office (FRED JPNRGDPEXP)",
             "Quarterly real GDP against the same quarter a year earlier, held through the quarter."),
@@ -286,6 +321,11 @@ def _var_list(fred_cpi: bool) -> list[Var]:
         Var("jp_usdjpy_12m", "jp", "conditions", "Yen per dollar, 12-month change", "USD/JPY 12M",
             "pct", "Federal Reserve H.10 (FRED DEXJPUS)", "Twelve-month change in yen per dollar.",
             reading="positive: yen weaker"),
+        Var("jp_bbb_spread", "jp", "conditions", "Yen BBB corporate spread, 1–5y (constructed)", "BBB spread",
+            "pct", "Constructed: JSDA rating matrix, R&I-rated BBB average compound yield at 1 to 5 years "
+            "remaining, issue-weighted, less the Ministry of Finance's JGB par yield at each",
+            "The lowest grade with a market in yen; there is no yen high-yield market to measure (one "
+            "BB issue). Thin, a few dozen issues, so its make-up moves."),
         Var("jp_call", "jp", "rates", "BOJ overnight call rate", "Call rate", "pct",
             "Bank of Japan" + warehouse, "Uncollateralised overnight call rate, month-end."),
         Var("jp_2y", "jp", "rates", "JGB 2y yield", "JGB 2y", "pct", "Ministry of Finance" + warehouse,
@@ -294,6 +334,11 @@ def _var_list(fred_cpi: bool) -> list[Var]:
             "Constant-maturity 10-year JGB yield."),
         Var("jp_curve", "jp", "rates", "Curve, 10y − 2y", "10y−2y", "pct",
             "Ministry of Finance" + warehouse, "Slope of the JGB curve.", reading="negative: inverted"),
+        Var("jp_real_10y", "jp", "rates", "10y real yield (JGBi, constructed)", "10y real", "pct",
+            "Constructed: real compound yield of the longest inflation-indexed JGB from its JSDA average "
+            "price and its Ministry of Finance coupon",
+            "A traded real yield, like TIPS, at the bond's own maturity of about nine to ten years. "
+            "From 2019."),
         Var("jp_eq_12m", "jp", "equity", "Japanese equities, 12-month return (USD)", "EWJ 12M", "pct",
             "EWJ total return", "Compound total return of the MSCI Japan fund over twelve months, "
             "in dollars."),
@@ -328,6 +373,19 @@ def _var_list(fred_cpi: bool) -> list[Var]:
         Var("em_exports_yoy", "em", "growth", "Real merchandise exports, y/y", "Exports y/y", "pct",
             "Dallas Fed DGEI, nominal GDP weights", "Emerging-market merchandise exports in US dollars "
             "deflated by the US CPI, aggregated with nominal GDP weights, against a year earlier."),
+        Var("em_bus_conf", "em", "growth", "Business confidence, median of seven EMs (constructed)",
+            "Bus. conf.", "index", "Constructed: median of the OECD's amplitude-adjusted business "
+            "confidence for China, India, Brazil, Indonesia, Mexico, Turkey and South Africa",
+            "Manufacturers' survey balances, each scaled by the OECD to its own long-run average of "
+            "100 so that countries compare. A month is shown once six of the seven have reported. A "
+            "survey, not a measure of output.",
+            reading="above 100: better than each country's long-run average"),
+        Var("em_cons_conf", "em", "growth", "Consumer confidence, median of seven EMs (constructed)",
+            "Confidence", "index", "Constructed: median of the OECD's amplitude-adjusted consumer "
+            "confidence for China, India, Brazil, Indonesia, Mexico, Turkey and South Africa",
+            "Households' survey balances, each scaled by the OECD to its own long-run average of 100. "
+            "A month is shown once six of the seven have reported.",
+            reading="above 100: better than each country's long-run average"),
         Var("em_usd_12m", "em", "conditions", "Dollar against EM currencies, 12-month change",
             "USD vs EM", "pct", "Federal Reserve (FRED DTWEXEMEGS)",
             "Twelve-month change in the Fed's nominal EM-economies dollar index.",
@@ -452,6 +510,10 @@ def variables(levels: dict[str, pd.Series], shiller: pd.DataFrame | None,
         "eu_2y": mc.monthly(lv("bund2")),
         "eu_10y": mc.monthly(lv("bund10")),
         "eu_curve": (mc.monthly(lv("bund10")) - mc.monthly(lv("bund2"))).dropna(),
+        "eu_infl_exp_lt": _quarterly(lv("ea_spf_lt")),
+        "eu_vstoxx": mc.monthly(lv("v2tx")),
+        "eu_real_10y": mc.monthly(lv("de_real_exp")),
+        "eu_term_premium": mc.monthly(lv("ea_tp10")),
         "eu_eq_12m": mc.trailing_return(fund("VGK"), 12),
         "eu_eq_drawdown": mc.drawdown(fund("VGK")),
         "eu_eq_vol": mc.realised_vol(fund("VGK"), 63),
@@ -471,6 +533,9 @@ def variables(levels: dict[str, pd.Series], shiller: pd.DataFrame | None,
         "jp_2y": mc.monthly(lv("jgb2")),
         "jp_10y": mc.monthly(lv("jgb10")),
         "jp_curve": (mc.monthly(lv("jgb10")) - mc.monthly(lv("jgb2"))).dropna(),
+        "jp_breakeven_10y": mc.monthly(lv("jp_bei10")),
+        "jp_bbb_spread": mc.monthly(lv("jp_bbb")),
+        "jp_real_10y": mc.monthly(lv("jp_real10")),
         "jp_eq_12m": mc.trailing_return(fund("EWJ"), 12),
         "jp_eq_drawdown": mc.drawdown(fund("EWJ")),
         "jp_eq_vol": mc.realised_vol(fund("EWJ"), 63),
@@ -483,6 +548,8 @@ def variables(levels: dict[str, pd.Series], shiller: pd.DataFrame | None,
         "em_ip_yoy": mc.yoy(lv("em_ip")),
         "em_unrate": mc.monthly(lv("em_unrate")),
         "em_exports_yoy": mc.yoy(lv("em_exports")),
+        "em_bus_conf": mc.monthly(lv("em_bci")),
+        "em_cons_conf": mc.monthly(lv("em_cci")),
         "em_policy": mc.monthly(lv("em_policy")),
         "em_10y": mc.monthly(lv("em_lt")),
         "em_usd_12m": mc.yoy(lv("em_usd")),
@@ -607,6 +674,12 @@ def history(vars_series: list[tuple[Var, pd.Series]], views: list[ViewSeries],
             "economies move more than a median would.",
             "Regional equity readings are the dollar-listed funds (VGK, EWJ, EEM): returns in "
             "dollars, currency included.",
+            "Where nothing published fills a gap, the page builds the series from published parts and "
+            "marks it constructed: Japan's real yield and breakeven from inflation-indexed JGB prices, a "
+            "yen BBB spread, a euro-area term premium by the New York Fed's method, and EM confidence "
+            "as the median of seven OECD indices. Each one's popout gives the formula, and the "
+            "published figure it was checked against where one exists. Surveys that stand in for a "
+            "market measure (the ECB SPF, the Bundesbank's expected real yield) are named as surveys.",
             "Value and carry are the raw inputs the scorecard z-scores: the same series, cut to "
             "this span. Every view is set against every region's variables; the US momentum inputs "
             "are the scorecard's own for all of them.",

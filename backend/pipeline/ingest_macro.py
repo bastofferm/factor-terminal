@@ -33,13 +33,32 @@ series directly, as ingest_fred does for FRED:
   esri      Cabinet Office (ESRI). The coincident composite index, 2020 = 100,
             from the workbook its landing page links to that month.
 
-Every series is fetched whole and upserted. They are all small, and their
+and, for the gaps nothing published fills (2026-12-16), series built from
+published parts in macro_constructed, labelled "constructed" on the page:
+
+  bbk       Deutsche Bundesbank: the expected real yield on 10y Bunds (the Bund
+            yield less Consensus inflation expectations). Published, not built.
+  stoxx     STOXX: the VSTOXX's daily history file. Published.
+  oecd      OECD confidence indices, amplitude-adjusted: the median of seven
+            emerging markets', consumer and business. Constructed.
+  jsda      Japan Securities Dealers Association prices and rating matrix, with
+            the Ministry of Finance's par yields: Japan's 10y real yield and
+            breakeven, and a yen BBB spread. Constructed. Month-end files only,
+            and only the months not stored yet (the history is a few hundred
+            files of 2 MB).
+  acm       The ECB's AAA curve (Svensson parameters) through the Adrian-Crump-
+            Moench model (backend/core/term_premium.py): a euro-area 10y term
+            premium. Constructed.
+
+The ECB SPF's long-term inflation expectation comes through the ecb source.
+
+Every other series is fetched whole and upserted. They are all small, and their
 sources revise. Each is dated by the first day of the period it describes (a
 quarter by its first month), as FRED dates its series. These are revised
 figures, not first releases: descriptive only, like the rest of
 seed.MACRO_LEVELS. Nothing in the scores reads them.
 
-    python -m backend.pipeline.ingest_macro [--source dgei|ecb|dbnomics|esri] [--series ID]
+    python -m backend.pipeline.ingest_macro [--source dgei|ecb|...|acm] [--series ID]
 """
 
 from __future__ import annotations
@@ -57,6 +76,8 @@ from urllib.parse import urljoin
 import httpx
 import pandas as pd
 
+from backend.core import term_premium as tp
+from backend.pipeline import macro_constructed as mcon
 from backend.pipeline.dbsync import (
     bulk_insert, connect, etl_run, mark_item_done, mark_items, prune_items, run_failed,
 )
@@ -75,6 +96,18 @@ DGEI_URL = "https://www.dallasfed.org/-/media/Documents/research/international/d
 ECB_URL = "https://data-api.ecb.europa.eu/service/data/{}?format=csvdata"
 DBNOMICS_URL = "https://api.db.nomics.world/v22/series/{}?observations=1"
 ESRI_LANDING = "https://www.esri.cao.go.jp/en/stat/di/di-e.html"
+BBK_URL = "https://api.statistiken.bundesbank.de/rest/data/{}?format=csv&lang=en"
+STOXX_URL = "https://www.stoxx.com/document/Indices/Current/HistoricalData/{}"
+OECD_URL = ("https://sdmx.oecd.org/public/rest/data/OECD.SDD.STES,DSD_STES@DF_CLI,/"
+            "{}.M.CCICP+BCICP.IX._Z.AA.IX._Z.H?startPeriod=1990-01")
+OECD_ACCEPT = {"Accept": "application/vnd.sdmx.data+csv; charset=utf-8"}
+MOF_PAR_ALL = "https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/historical/jgbcme_all.csv"
+MOF_PAR_NOW = "https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/jgbcme.csv"
+ECB_YC = "YC/B.U2.EUR.4F.G_N_A.SV_C_YM.{}"
+YC_PARAMS = {"b0": "BETA0", "b1": "BETA1", "b2": "BETA2", "b3": "BETA3", "t1": "TAU1", "t2": "TAU2"}
+# The JSDA history this reads: JGBi prices from the year the first JGBi in
+# macro_constructed.JGBI was issued, the rating matrix from its start.
+JSDA_FROM = {"S": date(2019, 1, 1), "R": date(2002, 8, 1)}
 
 # A plain client name. Some of these sites refuse a request without one.
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; factor-terminal macro ingest)"}
@@ -111,9 +144,20 @@ SERIES: tuple[Spec, ...] = (
     Spec("STATJP:CPI_ALL", "dbnomics", "STATJP/CPIm/001"),
     Spec("STATJP:CPI_EX_FRESH_ENERGY", "dbnomics", "STATJP/CPIm/740"),
     Spec("ESRI:CI_COINCIDENT", "esri", ""),
+    # Published series for gaps the audit had left (2026-12-16).
+    Spec("ECB:SPF_HICP_LT", "ecb", "SPF/Q.U2.HICP.POINT.LT.Q.AVG"),
+    Spec("BBK:DE_REAL_10Y_EXP", "bbk", "BBSEI/M.ERZ.GVB.DE._Z.R10XX"),
+    Spec("STOXX:V2TX", "stoxx", "h_v2tx.txt"),
+    # Constructed: macro_constructed and core/term_premium say how.
+    Spec("OECD:EM_CCI_MEDIAN", "oecd", "CCICP"),
+    Spec("OECD:EM_BCI_MEDIAN", "oecd", "BCICP"),
+    Spec("JSDA:JGBI_REAL_10Y", "jsda", "real"),
+    Spec("JSDA:JP_BEI_10Y", "jsda", "bei"),
+    Spec("JSDA:JP_BBB_SPREAD", "jsda", "bbb"),
+    Spec("ACM:EA_AAA_TP10", "acm", "ecb_aaa"),
 )
 
-SOURCES = ("dgei", "ecb", "dbnomics", "esri")
+SOURCES = ("dgei", "ecb", "dbnomics", "esri", "bbk", "stoxx", "oecd", "jsda", "acm")
 
 
 # ---------------------------------------------------------------------------
@@ -264,18 +308,105 @@ def parse_esri_ci(raw: bytes | pd.DataFrame) -> list[tuple[date, float]]:
 # fetching
 # ---------------------------------------------------------------------------
 
-def _get(client: httpx.Client, url: str) -> httpx.Response:
-    resp = client.get(url)
+def _get(client: httpx.Client, url: str, headers: dict | None = None) -> httpx.Response:
+    resp = client.get(url, headers=headers)
     resp.raise_for_status()
     return resp
 
 
-def _fetcher(client: httpx.Client) -> Callable[[Spec], list[tuple[date, float]]]:
-    """One function per run that fetches a spec's observations. A DGEI workbook
-    holds one series per spec here, but is downloaded once."""
+def _text(client: httpx.Client, url: str, headers: dict | None = None) -> str:
+    return with_backoff(lambda: _get(client, url, headers).text)
+
+
+def _last_stored(series_id: str) -> date | None:
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute("SELECT max(date) FROM fact_input_level WHERE series_id = %s", (series_id,))
+        row = cur.fetchone()
+    return row[0] if row and row[0] else None
+
+
+def _since(series_ids: list[str], start: date) -> date:
+    """Where an incremental fetch restarts: the month before the earliest last
+    month stored (the newest month moves until it ends), or `start` when any
+    of the series is empty."""
+    lasts = [_last_stored(s) for s in series_ids]
+    if not lasts or any(d is None for d in lasts):
+        return start
+    m = min(lasts)
+    back = date(m.year - 1, 12, 1) if m.month == 1 else date(m.year, m.month - 1, 1)
+    return max(start, back)
+
+
+def _jsda(client: httpx.Client, full: bool = False) -> dict[str, list[tuple[date, float]]]:
+    """Japan's 10y real yield and breakeven and the yen BBB spread, month by month,
+    for the months not stored yet (every month with `full`)."""
+    par = pd.concat([mcon.parse_mof_par(_text(client, MOF_PAR_ALL)),
+                     mcon.parse_mof_par(_text(client, MOF_PAR_NOW))])
+    par = par[~par.index.duplicated(keep="last")].sort_index()
+    since_s = JSDA_FROM["S"] if full else _since(["JSDA:JGBI_REAL_10Y", "JSDA:JP_BEI_10Y"], JSDA_FROM["S"])
+    since_r = JSDA_FROM["R"] if full else _since(["JSDA:JP_BBB_SPREAD"], JSDA_FROM["R"])
+    links: dict = {}
+    for year in range(min(since_s, since_r).year, date.today().year + 1):
+        links |= mcon.jsda_links(_text(client, f"{mcon.JSDA_BASE}archive{year}.html"))
+    links |= mcon.jsda_links(_text(client, mcon.JSDA_BASE + "index.html"))
+
+    def csv_text(path: str) -> str:
+        raw = with_backoff(lambda: _get(client, mcon.JSDA_BASE + path).content)
+        return raw.decode("cp932", errors="replace")
+
+    out: dict[str, list[tuple[date, float]]] = {"real": [], "bei": [], "bbb": []}
+    unknown: set[int] = set()
+    for month, (q, path) in mcon.month_end_files(links, "S", since_s).items():
+        prices, jgb10 = mcon.parse_jsda_prices(csv_text(path))
+        unknown |= set(mcon.unknown_jgbi(prices))
+        res = mcon.jp_real_and_breakeven(prices, jgb10, q, mcon.par_on(par, q))
+        if res is not None:
+            out["real"].append((month, round(res[0], 4)))
+            out["bei"].append((month, round(res[1], 4)))
+    for month, (q, path) in mcon.month_end_files(links, "R", since_r).items():
+        res = mcon.bbb_spread(mcon.parse_rating_matrix(csv_text(path)), mcon.par_on(par, q))
+        if res is not None:
+            out["bbb"].append((month, round(res[0], 4)))
+    if unknown:
+        print(f"  JSDA: JGBi {sorted(unknown)} quoted but not in macro_constructed.JGBI; the series "
+              "reads an older issue until their coupons are added", file=sys.stderr)
+    return out
+
+
+def _acm(client: httpx.Client) -> list[tuple[date, float]]:
+    """The euro-area 10y term premium: the ECB AAA curve through the ACM model,
+    re-estimated on the whole sample each run."""
+    texts = {k: _text(client, ECB_URL.format(ECB_YC.format(v)) + "&detail=dataonly")
+             for k, v in YC_PARAMS.items()}
+    est = tp.estimate(tp.curve(mcon.svensson_params(texts)))
+    return [(date(p.year, p.month, 1), round(float(v), 4))
+            for p, v in est["term_premium"].items()]
+
+
+def _fetcher(client: httpx.Client, full: bool = False) -> Callable[[Spec], list[tuple[date, float]]]:
+    """One function per run that fetches a spec's observations. A DGEI workbook,
+    the OECD's confidence data and the JSDA history each hold several series
+    here, but are fetched once."""
     books: dict[str, bytes] = {}
+    built: dict[str, dict] = {}
 
     def fetch(spec: Spec) -> list[tuple[date, float]]:
+        if spec.source == "bbk":
+            return mcon.parse_bbk_csv(_text(client, BBK_URL.format(spec.ref)))
+        if spec.source == "stoxx":
+            return mcon.parse_stoxx(_text(client, STOXX_URL.format(spec.ref)))
+        if spec.source == "oecd":
+            if "oecd" not in built:
+                text = _text(client, OECD_URL.format("+".join(mcon.EM_OECD)), OECD_ACCEPT)
+                built["oecd"] = {m: mcon.em_median(mcon.parse_oecd_csv(text, m))
+                                 for m in ("CCICP", "BCICP")}
+            return built["oecd"][spec.ref]
+        if spec.source == "jsda":
+            if "jsda" not in built:
+                built["jsda"] = _jsda(client, full)
+            return built["jsda"][spec.ref]
+        if spec.source == "acm":
+            return _acm(client)
         if spec.source == "dgei":
             if spec.ref not in books:
                 books[spec.ref] = with_backoff(
@@ -293,9 +424,10 @@ def _fetcher(client: httpx.Client) -> Callable[[Spec], list[tuple[date, float]]]
     return fetch
 
 
-def fetch(source: str | None = None, only: str | None = None) -> int:
-    """Fetch every series (or one source's, or one series) and upsert it whole.
-    Returns the number of series that failed."""
+def fetch(source: str | None = None, only: str | None = None, full: bool = False) -> int:
+    """Fetch every series (or one source's, or one series) and upsert it whole;
+    the jsda series only their new months unless `full`. Returns the number of
+    series that failed."""
     specs = [s for s in SERIES if (source is None or s.source == source)
              and (only is None or s.series_id == only)]
     if not specs:
@@ -307,10 +439,15 @@ def fetch(source: str | None = None, only: str | None = None) -> int:
     with etl_run(JOB, mode="full", scope={"source": source, "series": only}) as run_id:
         mark_items(run_id, JOB, [s.series_id for s in specs])
         with httpx.Client(timeout=90, headers=HEADERS, follow_redirects=True) as client:
-            get = _fetcher(client)
+            get = _fetcher(client, full)
             for spec in specs:
                 try:
                     obs = get(spec)
+                    if not obs:
+                        # An incremental source (jsda) with no month to add.
+                        mark_item_done(run_id, JOB, spec.series_id, "succeeded", rows_in=0, rows_out=0)
+                        print(f"  {spec.series_id:28s}      0 rows  (nothing new)")
+                        continue
                     rows = [(spec.series_id, d, v, spec.source) for d, v in obs]
                     with connect() as conn, conn.cursor() as cur:
                         n = bulk_insert(cur, UPSERT, rows)
@@ -331,8 +468,10 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Fetch the Macro page's non-FRED series")
     ap.add_argument("--source", choices=SOURCES)
     ap.add_argument("--series", help="one series id, e.g. DGEI:EM_CPI")
+    ap.add_argument("--full", action="store_true",
+                    help="jsda: rebuild every month, not only those not stored yet")
     args = ap.parse_args()
-    return 1 if fetch(source=args.source, only=args.series) else 0
+    return 1 if fetch(source=args.source, only=args.series, full=args.full) else 0
 
 
 if __name__ == "__main__":
