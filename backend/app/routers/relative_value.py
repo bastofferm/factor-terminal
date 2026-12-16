@@ -30,6 +30,7 @@ from pydantic import BaseModel
 
 from backend.app import db
 from backend.app.ai import providers, story as ai_story, summarise
+from backend.pipeline import macro_docs
 
 router = APIRouter()
 
@@ -152,7 +153,9 @@ async def latest() -> dict | None:
 async def macro() -> dict | None:
     """Return Forecasts > Macro: the latest run's macro history, with the parts of
     the scorecard the page sets beside it. Null before the first run; `history`
-    is null for a run stored before the history was added."""
+    is null for a run stored before the history was added. Each variable comes
+    with its popout text (source and construction) from macro_docs, added here
+    rather than stored, so a correction reaches runs already on disk."""
     run = await _run_row(None, history=True)
     if run is None:
         return None
@@ -167,7 +170,7 @@ async def macro() -> dict | None:
                    "trend_z": (v["signals"].get("trend") or {}).get("z"),
                    "macro_z": (v["signals"].get("macro") or {}).get("z")}
                   for v in run.get("views", [])],
-        "history": run.get("macro_history"),
+        "history": macro_docs.with_docs(run.get("macro_history")),
     }
 
 

@@ -1088,6 +1088,15 @@ export interface MacroVariable {
   /** One value per month of MacroHistory.months; null where the series has none. */
   values: (number | null)[];
   now: MacroNow | null;
+  /** The popout's text, from backend/pipeline/macro_docs.py; absent for a
+   *  variable that has no entry there yet. "published": the source's own
+   *  series at month-end; "derived": one published series through a standard
+   *  transformation; "constructed": our own calculation. */
+  kind?: "published" | "derived" | "constructed";
+  /** Who publishes the data, what it covers, and where the database reads it. */
+  about?: string;
+  /** The steps from the stored data to the number on the tile. */
+  method?: string;
 }
 
 export interface MacroSignalSeries {

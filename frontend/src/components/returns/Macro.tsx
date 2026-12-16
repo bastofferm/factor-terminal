@@ -9,7 +9,9 @@
  *
  * The tiles draw their history as inline SVG, like the scorecard's histograms:
  * two dozen Plotly instances to show a line each would cost more than the rest
- * of the page. Plotly is kept for the three charts a reader works with.
+ * of the page. Plotly is kept for the charts a reader works with, and for the
+ * popout a tile opens: the series on a dated chart, with where its data comes
+ * from and how the page builds it (backend/pipeline/macro_docs.py).
  *
  * Colour on a correlation is direction, as on the scorecard: navy when the two
  * move together, copper when they move apart, deeper with size. A correlation
@@ -17,7 +19,8 @@
  * relationship the sample cannot tell from chance.
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { Chart, Panel } from "@/components/Chart";
 import { InfoTip } from "@/components/InfoTip";
 import { Toggle } from "@/components/returns/shared";
@@ -208,9 +211,147 @@ function MiniSeries({
   );
 }
 
+const REGION_NAME: Record<MacroRegion, string> = {
+  us: "United States", eu: "Euro area", jp: "Japan", em: "Emerging markets",
+};
+const THEME_NAME: Record<MacroTheme, string> = {
+  inflation: "Inflation", growth: "Growth", conditions: "Financial conditions", rates: "Interest rates",
+  equity: "Equity market",
+};
+
+/** What each kind of series is, as the popout's tag and its one-line gloss. */
+const KIND: Record<NonNullable<MacroVariable["kind"]>, { label: string; note: string; style: string }> = {
+  published: { label: "Published", note: "The source's own series, read at month-end.",
+               style: "border-line bg-white text-muted" },
+  derived: { label: "Derived", note: "One published series through a standard transformation.",
+             style: "border-navy3/40 bg-lineSoft/60 text-navy" },
+  constructed: { label: "Constructed", note: "Our own calculation: from several series, from fund prices "
+                   + "or from a model.",
+                 style: "border-[#C2703D]/50 bg-[#C2703D]/10 text-[#8A4A22]" },
+};
+
+/** Plotly's number format and suffix for a variable's values on the chart. */
+function chartFormat(v: MacroVariable): { scale: number; fmt: string; suffix: string; axis: string } {
+  if (v.unit === "pct") {
+    return { scale: 100, fmt: `.${pctDigits(v)}f`, suffix: "%", axis: "percent" };
+  }
+  if (v.unit === "x") return { scale: 1, fmt: ".1f", suffix: "×", axis: "multiple" };
+  if (v.unit === "z") return { scale: 1, fmt: ".2f", suffix: "", axis: "z-score" };
+  return { scale: 1, fmt: v.id === "vix" ? ".1f" : ".2f", suffix: "", axis: "index" };
+}
+
+/**
+ * A tile opened: the series on a full chart with its dates, and what a reader
+ * needs to trust the number - who publishes the data, and the steps from the
+ * stored data to the tile. The text is backend/pipeline/macro_docs.py's,
+ * served with the run; a variable added since without an entry shows its
+ * definition and source line only.
+ */
+function SeriesPopout({ v, months, onClose }: { v: MacroVariable; months: string[]; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  if (typeof document === "undefined") return null;
+
+  const region = regionOf(v);
+  const colour = THEME_COLOUR[v.theme];
+  const f = chartFormat(v);
+  const now = v.now;
+  const kind = v.kind ? KIND[v.kind] : null;
+  const first = v.values.findIndex((x) => x !== null);
+  const figures: [string, string, string?][] = now ? [
+    ["Latest", fmtLevel(now.value, v), monthLabel(now.as_of)],
+    ["3-month change", fmtChange(now.chg_3m, v)],
+    ["12-month change", fmtChange(now.chg_12m, v)],
+    ["Percentile", `${ordinal(now.pct)}`, `of ${now.n} months since ${monthLabel(now.from)}`],
+    ["Range shown", `${fmtLevel(now.min, v)} to ${fmtLevel(now.max, v)}`, `average ${fmtLevel(now.mean, v)}`],
+  ] : [];
+
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/25 p-4 backdrop-blur-[1px] md:p-8"
+         onClick={onClose} role="dialog" aria-modal="true" aria-label={`${v.label}: source and construction`}>
+      <div className="enter flex max-h-[94vh] w-full max-w-[920px] flex-col overflow-hidden rounded border
+                      border-line bg-panel shadow-xl"
+           onClick={(e) => e.stopPropagation()}>
+        <header className="flex items-start justify-between gap-4 border-b border-line px-5 py-3.5"
+                style={{ borderTop: `3px solid ${colour}` }}>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
+              <span className="flex items-center gap-1.5"><RegionFlag region={region} />{REGION_NAME[region]}</span>
+              <span className="flex items-center gap-1.5" style={{ color: colour }}>
+                <ThemeIcon theme={v.theme} />{THEME_NAME[v.theme]}</span>
+              {kind && (
+                <span className={"rounded border px-1.5 py-px text-[10px] font-medium uppercase tracking-wide "
+                                 + kind.style} title={kind.note}>{kind.label}</span>
+              )}
+            </div>
+            <h2 className="mt-1 text-[18px] font-semibold leading-tight text-navy">{v.label}</h2>
+            <p className="mt-0.5 text-[12px] leading-snug text-[#3A4152]">{v.how}
+              {v.reading && <span className="text-muted"> Reading: {v.reading}.</span>}</p>
+          </div>
+          <button className="btn-ghost shrink-0" onClick={onClose}>Close</button>
+        </header>
+
+        <div className="overflow-y-auto px-5 py-4">
+          {figures.length > 0 && (
+            <div className="grid grid-cols-2 gap-x-5 gap-y-2 sm:grid-cols-5">
+              {figures.map(([k, val, sub]) => (
+                <div key={k} className="min-w-0">
+                  <div className="label">{k}</div>
+                  <div className="font-mono text-[14px] font-semibold tabular-nums text-navy">{val}</div>
+                  {sub && <div className="truncate text-[10.5px] text-muted">{sub}</div>}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="mt-3 rounded border border-lineSoft bg-white">
+            <Chart height={250}
+                   data={[{
+                     type: "scatter", mode: "lines", x: months, y: v.values.map((x) => (x === null ? null : x * f.scale)),
+                     line: { color: colour, width: 1.6 }, connectgaps: false, name: v.short,
+                     hovertemplate: `%{x|%b %Y}: %{y:${f.fmt}}${f.suffix}<extra></extra>`,
+                   } as Plotly.Data]}
+                   layout={{ margin: { l: 52, r: 14, t: 8, b: 30 }, showlegend: false, hovermode: "x",
+                             yaxis: { title: { text: f.axis }, zeroline: true, zerolinecolor: "#DDD8CD",
+                                      ticksuffix: f.suffix === "%" ? "%" : "" },
+                             xaxis: { type: "date", range: [months[Math.max(first, 0)], months[months.length - 1]] } }}
+                   episodes={episodeLayout(months[Math.max(first, 0)], months[months.length - 1], { labels: true })} />
+          </div>
+          <p className="mt-1 text-[10.5px] leading-snug text-muted">
+            Month-end readings as the page stores them; percentile, changes and range are against the months
+            shown, from {monthLabel(months[0])}. Shaded: the market episodes drawn on every chart in the
+            terminal (editorial dates, not model output).
+          </p>
+
+          <div className="mt-4 grid gap-5 md:grid-cols-2">
+            <section>
+              <h3 className="label">Data source</h3>
+              {v.about && <p className="mt-1 text-[12px] leading-relaxed text-[#3A4152]">{v.about}</p>}
+              <p className="mt-1.5 text-[11px] leading-snug text-muted">
+                <span className="font-medium text-navy">Series:</span> {v.source}</p>
+            </section>
+            <section>
+              <h3 className="label">How the series is built</h3>
+              {kind && <p className="mt-1 text-[11px] italic leading-snug text-muted">{kind.label}: {kind.note}</p>}
+              <p className="mt-1 text-[12px] leading-relaxed text-[#3A4152]">
+                {v.method ?? "No construction note has been written for this series yet; the line above is its "
+                  + "definition, and the source line names the data."}</p>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 /**
  * One variable: its name, the reading today (or under the pointer), the change
  * over twelve months, its line, and where today sits among the months shown.
+ * A click selects it for the co-movement table and opens its popout.
  *
  * On its own a tile keeps its pointer to itself. Given `hover` and `onHover` it
  * shares one with the tiles beside it, as in a row of the by-topic view: each
@@ -229,6 +370,7 @@ function VariableTile({
   scale?: { lo: number; hi: number };
 }) {
   const [own, setOwn] = useState<number | null>(null);
+  const [open, setOpen] = useState(false);
   const synced = onHover !== undefined;
   const hover = synced ? shared ?? null : own;
   const setHover = synced ? onHover : setOwn;
@@ -237,10 +379,16 @@ function VariableTile({
   const now = v.now;
   const shown = at !== null ? v.values[at] : now?.value ?? null;
   const when = at !== null ? months[at] : now?.as_of;
-  const tip = [v.label, v.how, v.reading ? `Reading: ${v.reading}.` : null, `Source: ${v.source}.`]
+  const tip = [v.label, v.how, v.reading ? `Reading: ${v.reading}.` : null, `Source: ${v.source}.`,
+               "Click for the data source and how the series is built."]
     .filter(Boolean).join("\n");
+  // The popout sits beside the button, not in it: events inside a portal
+  // bubble through the React tree, and a click on its backdrop would reach the
+  // tile and open it again.
   return (
-    <button onClick={onSelect} title={tip} aria-pressed={selected}
+    <>
+    <button onClick={() => { onSelect(); setOpen(true); }} title={tip} aria-pressed={selected}
+            aria-haspopup="dialog"
             className={"group flex min-w-0 flex-col rounded border bg-white px-2.5 pb-1.5 pt-2 text-left "
               + "transition hover:border-navy2 hover:shadow-sm "
               + (selected ? "border-navy ring-1 ring-navy/30" : "border-line")}>
@@ -263,6 +411,10 @@ function VariableTile({
       </div>
       {now && (
         <div className="mt-1 flex items-center gap-1.5" title={`${ordinal(now.pct)} percentile of ${now.n} months since ${monthLabel(now.from)}`}>
+          {v.kind === "constructed" && (
+            <span className="shrink-0 text-[8.5px] font-medium uppercase tracking-wide text-[#8A4A22]"
+                  title="Constructed: our own calculation, not a published series. Click for how.">constr.</span>
+          )}
           <div className="relative h-[3px] flex-1 rounded-full bg-lineSoft">
             <div className="absolute top-1/2 h-[7px] w-[7px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-white"
                  style={{ left: `${now.pct * 100}%`, background: colour }} />
@@ -271,6 +423,8 @@ function VariableTile({
         </div>
       )}
     </button>
+    {open && <SeriesPopout v={v} months={months} onClose={() => setOpen(false)} />}
+    </>
   );
 }
 
@@ -295,7 +449,9 @@ export function MacroDashboard({
              {reg?.note ? <>; sources: {reg.note}</> : null}. Each tile&apos;s date is its own last reading.
              The dot under each line is where today sits among the months shown; the shaded bands are the
              market episodes drawn on every chart in the terminal (editorial dates, not model output). Rest
-             the pointer on a line to read a month; click a tile to set it against the views below.</>}>
+             the pointer on a line to read a month; click a tile to open its data source and how the series is
+             built, and to set it against the views below. Tiles marked CONSTR. are our own calculation, not a
+             published series.</>}>
       <div className="space-y-2.5">
         {history.themes.map((t) => {
           const vars = history.variables.filter((v) => v.theme === t.id && regionOf(v) === region);
@@ -551,7 +707,8 @@ export function MacroByTopic({
              readings, dates and percentiles - and each tile&apos;s date is its own last reading. The dot under
              each line is where today sits among that series&apos; months shown; the shaded bands are the market
              episodes drawn on every chart in the terminal. Rest the pointer on a line to read the same month
-             across its row; click a tile to set it against the views below, which then follow its region.
+             across its row; click a tile to open its data source and how the series is built, and to set it
+             against the views below, which then follow its region. CONSTR. marks our own calculations.
              One scale per row puts the lines of a row on a common axis where they share a unit.</>}>
       <div className="space-y-2.5">
         <div className={TOPIC_ROW}>
