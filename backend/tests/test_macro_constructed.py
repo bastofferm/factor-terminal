@@ -176,13 +176,24 @@ def test_term_premium_fits_the_curve_it_was_estimated_on():
 
 
 def test_constructed_tiles_say_so_and_name_their_parts():
-    vars_ = mh._var_list(True)
-    built = [v for v in vars_ if v.constructed]
-    assert {v.id for v in built} == {"jp_breakeven_10y", "jp_real_10y", "jp_bbb_spread",
-                                     "eu_term_premium", "em_bus_conf", "em_cons_conf"}
-    for v in built:
-        assert "constructed" in v.label and v.source.startswith("Constructed:"), v.id
-    # Surveys standing in for a market measure are named as surveys, not constructed.
-    by_id = {v.id: v for v in vars_}
-    assert "survey" in by_id["eu_infl_exp_lt"].how.lower() and not by_id["eu_infl_exp_lt"].constructed
-    assert "survey" in by_id["eu_real_10y"].how.lower() and not by_id["eu_real_10y"].constructed
+    """The popout marks each built series constructed and gives its formula;
+    surveys standing in for a market measure are published and say they are
+    surveys."""
+    from backend.pipeline import macro_docs as md
+    by_id = {v.id: v for v in mh._var_list(True)}
+    built = {"jp_breakeven_10y", "jp_real_10y", "jp_bbb_spread", "eu_term_premium", "em_bus_conf",
+             "em_cons_conf"}
+    for var_id in built:
+        assert md.DOCS[var_id][0] == "constructed", var_id
+        assert "constructed" in by_id[var_id].label and by_id[var_id].source.startswith("Constructed:")
+    for var_id in ("eu_infl_exp_lt", "eu_real_10y"):
+        kind, about, _ = md.DOCS[var_id]
+        assert kind == "published" and "survey" in about.lower(), var_id
+    # The worked checks in the text are the code's own numbers.
+    real = mcon.jgbi_real_yield(95.55, 0.005, date(2026, 3, 31), date(2035, 3, 10))
+    assert f"{real:.3f}%" in md.JGBI_REAL and f"{2.253 - real:.3f}%" in md.DOCS["jp_breakeven_10y"][2]
+    real29 = mcon.jgbi_real_yield(101.35, 0.005, date(2025, 3, 31), date(2034, 3, 10))
+    assert f"{real29:.3f}%" in md.DOCS["jp_breakeven_10y"][2]
+    assert f"{1.387 - real29:.3f}%" in md.DOCS["jp_breakeven_10y"][2]
+    spreads, n = [0.98, 1.05, 0.95, 0.88, 0.74], [26, 17, 4, 9, 1]
+    assert f"{sum(s * k for s, k in zip(spreads, n)) / sum(n):.2f} points over {sum(n)}" in md.DOCS["jp_bbb_spread"][2]

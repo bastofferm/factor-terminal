@@ -81,6 +81,23 @@ DGEI_OWN_CHANGE = (" This is the page's own monthly change; the workbook's own g
                    "three-month average, which moves more smoothly.")
 
 
+JSDA_PRICES = ("The Japan Securities Dealers Association's Reference Statistical Prices for OTC bond "
+               "transactions: each business day, the average of dealers' 3 p.m. quotes for every listed "
+               "bond, published as a CSV file dated the next business day, from August 2002; fetched "
+               "directly from JSDA. JSDA gives inflation-indexed JGBs' (JGBi) prices but not their yields. "
+               "The JGBi coupons and maturities, issues #24 to #31, are from the Ministry of Finance's "
+               "issue notices and auction pages.")
+JGBI_REAL = ("At each month-end, the file carrying that day's quotes (dated the next business day) gives "
+             "the average price P of the longest JGBi whose coupon the page has, per 100 of indexed "
+             "principal. Its real yield y solves P + (c/2) x a = sum over the coupon dates i = 0..N of "
+             "(c/2 + 100 at maturity) / (1 + y/2)^(f + i), with c the coupon in percent a year, coupons on "
+             "10 March and 10 September, a the share of the current coupon period already run (accrued "
+             "interest) and f = 1 - a the share still to run. Check: on 31 March 2026 JGBi #30 (coupon "
+             "0.005%, maturing 10 March 2035) stood at 95.55, which solves to 0.515%; the Ministry of "
+             "Finance's Debt Management Report 2026 gives 0.514%. The series starts in May 2019, the "
+             "first month-end at which issue #24, the oldest coupon on file, was the longest JGBi.")
+
+
 def _dgei(book: str, weights: str = "purchasing-power-parity GDP") -> str:
     return DGEI.format(weights=weights, book=book)
 
@@ -253,6 +270,14 @@ DOCS: dict[str, tuple[str, str, str]] = {
         "Eurostat's HICP excluding energy, food, alcohol and tobacco, euro area, not seasonally "
         "adjusted; read from FRED (00XEFDEZCCM086NEST).",
         YOY),
+    "eu_infl_exp_lt": (
+        "published",
+        "The ECB's Survey of Professional Forecasters: each quarter, forecasters in the EU give their "
+        "expectation of euro-area HICP inflation, and the long-term horizon is about five years ahead. "
+        "The average point forecast, quarterly from 1999-Q1, fetched directly from the ECB Data Portal "
+        "(SPF/Q.U2.HICP.POINT.LT.Q.AVG). A survey: the euro area has no free market breakeven with "
+        "history, so this stands in its own row and is not one.",
+        "The quarter's figure as published. " + QUARTER_HELD),
     "eu_gdp_yoy": (
         "published",
         "Euro-area real GDP growth against the same quarter a year earlier, as the ECB Data Portal "
@@ -273,6 +298,12 @@ DOCS: dict[str, tuple[str, str, str]] = {
         "bond, equity and foreign-exchange markets and in financial intermediaries, combined so that "
         "stress hitting several markets at once counts for more. Between 0 (calm) and 1 (crisis)."
         + WAREHOUSE,
+        MONTH_END),
+    "eu_vstoxx": (
+        "published",
+        "STOXX's VSTOXX (V2TX): the implied volatility of EURO STOXX 50 options at 30 days, worked out "
+        "from the options' prices across strikes, the euro area's counterpart of the VIX. Daily from "
+        "January 1999, fetched directly from STOXX's daily history file (h_v2tx.txt).",
         MONTH_END),
     "eu_eurusd_12m": (
         "derived",
@@ -301,6 +332,34 @@ DOCS: dict[str, tuple[str, str, str]] = {
         "The ECB's daily AAA euro-area government yield curve at 10 and 2 years (Svensson spot "
         "rates)." + WAREHOUSE,
         "The month-end 10-year spot rate less the month-end 2-year spot rate, in percentage points."),
+    "eu_real_10y": (
+        "published",
+        "The Bundesbank's expected real interest rate on German Federal bonds with ten years to "
+        "maturity (BBSEI.M.ERZ.GVB.DE._Z.R10XX): the average yield of listed Federal securities with "
+        "ten years to run, less the inflation expected over the same ten years in the Consensus "
+        "Economics survey, weighted by the Bundesbank. Monthly from October 1989, fetched directly "
+        "from the Bundesbank's API. An expected real yield from a survey, not a traded one like TIPS "
+        "or Japan's JGBi.",
+        AS_PUBLISHED),
+    "eu_term_premium": (
+        "constructed",
+        "The ECB's daily yield curve for AAA-rated euro-area central government bonds, as the "
+        "parameters of its Svensson curve (b0 to b3, t1, t2), from September 2004, fetched directly "
+        "from the ECB Data Portal (YC dataset). No term premium for the euro area is published, so "
+        "the page estimates one by the method of the New York Fed's US series.",
+        "The month-end parameters give zero-coupon yields at 1 to 120 months. On those, the "
+        "regressions of Adrian, Crump and Moench (2013): the first five principal components of the "
+        "3- to 120-month yields are the pricing factors; a VAR(1) on them; the one-month excess "
+        "returns of 6-, 18-, 24-, 36-, 48-, 60-, 84- and 120-month bonds regressed on the factors' "
+        "innovations and their lagged values give the prices of risk; bond loadings follow by "
+        "recursion, once with those prices and once with none. Term premium = fitted 10-year yield "
+        "less risk-neutral 10-year yield. Re-estimated on the whole sample each night, so its history "
+        "revises. Check: the same code on the Federal Reserve's US curve (Gurkaynak, Sack and Wright) "
+        "from June 1961 tracks the New York Fed's published 10-year ACM premium with a correlation of "
+        "1.000 over 786 months and a near-constant gap (mean -0.18 percentage points, at most 0.35). "
+        "The level depends on the window: on US data from 1990 instead of 1961 the same code reads "
+        "about 0.7 points higher on average, and this window starts in 2004, so read its changes more "
+        "than its level."),
     "eu_eq_12m": _equity_trio("eu_eq", VGK, "European")["eu_eq_12m"],
     "eu_eq_drawdown": _equity_trio("eu_eq", VGK, "European")["eu_eq_drawdown"],
     "eu_eq_vol": _equity_trio("eu_eq", VGK, "European")["eu_eq_vol"],
@@ -323,6 +382,18 @@ DOCS: dict[str, tuple[str, str, str]] = {
         "producer prices for goods traded between companies, monthly, from the BOJ's time-series "
         "API." + WAREHOUSE,
         YOY),
+    "jp_breakeven_10y": (
+        "constructed",
+        JSDA_PRICES + " Japan publishes no breakeven series; the Ministry of Finance prints one only "
+        "in its reports.",
+        "Breakeven = y_JGB - y_real. y_real is the JGBi's real yield (see the 10y real yield tile for "
+        "how it is solved); y_JGB is JSDA's average compound yield, from the same file, of the 10-year "
+        "JGB maturing nearest the JGBi, which is the Ministry of Finance's own pairing (JGBi #30 and "
+        "JGB #378 both mature in March 2035, ten days apart). If no 10-year JGB matures within three "
+        "months of the JGBi, the Ministry of Finance's par yield at the JGBi's remaining maturity "
+        "stands in. Checks: 31 March 2026, 2.253% - 0.515% = 1.738% (Ministry of Finance 1.740%); 31 "
+        "March 2025, JGB #374 at 1.387% less JGBi #29 at -0.145% = 1.532% (1.530%). The breakeven "
+        "carries risk and liquidity premia: JGBi are about 1% of JGBs. From May 2019."),
     "jp_gdp_yoy": (
         "derived",
         "Japan's real GDP (expenditure approach), seasonally adjusted, quarterly: the Cabinet Office's "
@@ -364,6 +435,20 @@ DOCS: dict[str, tuple[str, str, str]] = {
         "The Federal Reserve's H.10 noon buying rates in New York, yen per US dollar, daily; read from "
         "FRED (DEXJPUS).",
         FX_12M),
+    "jp_bbb_spread": (
+        "constructed",
+        "The JSDA's rating matrix, published with its daily reference prices from August 2002: for "
+        "each rating agency, each remaining maturity from 1 to 20 years and each rating, the average "
+        "compound yield of the bonds rated and how many there are. JGB par yields from the Ministry "
+        "of Finance (jgbcme.csv). There is no yen high-yield market to read: the matrix's BB rows hold "
+        "one issue or none, so BBB, the lowest grade with a market, stands in.",
+        "Spread = sum over m of n_m x (y_m - p_m) / sum over m of n_m, for remaining maturities m = 1 "
+        "to 5 years, with y_m the average compound yield of the BBB bonds Rating and Investment "
+        "Information (R&I) rates in bucket m, n_m their number, and p_m the Ministry of Finance's JGB "
+        "par yield at m years on the same day; a month with fewer than five such bonds is left out. "
+        "Example, 15 December 2026: 26, 17, 4, 9 and 1 bonds at spreads of 0.98, 1.05, 0.95, 0.88 and "
+        "0.74 points weigh to 0.98 points over 57 bonds. Thin, so its make-up moves; R&I has the most "
+        "BBB issues of the four agencies."),
     "jp_call": (
         "published",
         "The Bank of Japan's uncollateralised overnight call rate, daily: the rate the BOJ targets, "
@@ -383,6 +468,10 @@ DOCS: dict[str, tuple[str, str, str]] = {
         "constructed",
         "The Ministry of Finance's daily JGB yields at 10 and 2 years." + WAREHOUSE,
         "The month-end 10-year yield less the month-end 2-year yield, in percentage points."),
+    "jp_real_10y": (
+        "constructed",
+        JSDA_PRICES,
+        JGBI_REAL),
     "jp_eq_12m": _equity_trio("jp_eq", EWJ, "Japanese")["jp_eq_12m"],
     "jp_eq_drawdown": _equity_trio("jp_eq", EWJ, "Japanese")["jp_eq_drawdown"],
     "jp_eq_vol": _equity_trio("jp_eq", EWJ, "Japanese")["jp_eq_vol"],
@@ -432,6 +521,25 @@ DOCS: dict[str, tuple[str, str, str]] = {
         _dgei("exp", "nominal GDP") + " Merchandise exports in US dollars deflated by the US CPI, "
         "so in real terms, monthly, as an index (2005 = 100).",
         YOY + DGEI_OWN_CHANGE),
+    "em_bus_conf": (
+        "constructed",
+        "The OECD's composite business confidence indicators, amplitude-adjusted: each country's "
+        "survey balance rescaled so its long-run average is 100 and its swings compare across "
+        "countries; monthly, fetched directly from the OECD's SDMX API (DF_CLI). Seven emerging "
+        "markets: China, India, Brazil, Indonesia, Mexico, Turkey and South Africa. India's series "
+        "stopped in May 2026. No EM purchasing managers' index is free to use, so this survey stands "
+        "in for activity.",
+        "The median of the seven indices in each month, shown once at least six have reported; a "
+        "recent month with fewer is left out until the rest report. No weights. From May 2000."),
+    "em_cons_conf": (
+        "constructed",
+        "The OECD's composite consumer confidence indicators, amplitude-adjusted: each country's "
+        "survey balance rescaled so its long-run average is 100 and its swings compare across "
+        "countries; monthly, fetched directly from the OECD's SDMX API (DF_CLI). The same seven "
+        "emerging markets: China, India, Brazil, Indonesia, Mexico, Turkey and South Africa. India's "
+        "series starts in August 2012.",
+        "The median of the seven indices in each month, shown once at least six have reported; a "
+        "recent month with fewer is left out until the rest report. No weights. From January 2004."),
     "em_usd_12m": (
         "derived",
         "The Federal Reserve's nominal dollar index against the currencies of emerging-market "
