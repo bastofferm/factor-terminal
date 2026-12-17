@@ -107,11 +107,14 @@ export function fmtLevel(x: number | null | undefined, v: Pick<MacroVariable, "i
 /** A change in the variable's own unit: percentage points for a rate. */
 export function fmtChange(x: number | null | undefined, v: Pick<MacroVariable, "id" | "theme" | "unit">): string {
   if (x === null || x === undefined || !isFinite(x)) return "—";
-  const sign = x > 0 ? "+" : x < 0 ? "−" : "";
-  if (v.unit === "pct") return `${sign}${Math.abs(x * 100).toFixed(pctDigits(v))} pp`;
-  if (v.unit === "x") return `${sign}${Math.abs(x).toFixed(1)}`;
-  const d = v.id === "vix" ? 1 : 2;
-  return `${sign}${Math.abs(x).toFixed(d)}`;
+  const [k, d] = v.unit === "pct" ? [100, pctDigits(v)] : v.unit === "x" ? [1, 1] : [1, v.id === "vix" ? 1 : 2];
+  return signed(x * k, d) + (v.unit === "pct" ? " pp" : "");
+}
+
+/** A signed number to `d` decimals; one that rounds to zero carries no sign. */
+function signed(x: number, d: number): string {
+  const s = Math.abs(x).toFixed(d);
+  return (Number(s) === 0 ? "" : x > 0 ? "+" : "−") + s;
 }
 
 /** "Oct 2026" from an ISO month-end. */
@@ -244,12 +247,62 @@ function chartFormat(v: MacroVariable): { scale: number; fmt: string; suffix: st
 // a variable's months as a histogram, and today in it
 // ---------------------------------------------------------------------------
 
+/** What the popout's histogram counts: the month-end readings themselves, or
+ *  each month's change over twelve months, as a percentage of the earlier
+ *  reading or in the series' own unit. */
+type HistMode = "level" | "pct" | "abs";
+const HIST_MODES = [["level", "Level"], ["pct", "% chg"], ["abs", "Abs chg"]] as const;
+/** The horizon of the changes: the tiles' and the figures' 12-month change. */
+const CHANGE_K = 12;
+const HIST_TITLES: Record<HistMode, string> = {
+  level: "The month-end readings themselves.",
+  pct: "Each month against the same month a year earlier, as a percentage of the earlier reading: "
+     + "x(t) / x(t−12) − 1.",
+  abs: "Each month less the same month a year earlier, in the series' own unit (percentage points for "
+     + "a rate): x(t) − x(t−12).",
+};
+/** The last choice, kept while the page is open, so a reader going from tile to
+ *  tile keeps the view they picked. */
+let lastHistMode: HistMode = "level";
+
+/** Each month's change over k months, the way the latest one is computed
+ *  (backend/core/macro.py `snapshot`): against the month k back, or k+1 back
+ *  where a release was skipped, no further. As a share of the earlier reading
+ *  with `pct`, else a difference. */
+function changes(values: (number | null)[], k: number, pct: boolean): (number | null)[] {
+  return values.map((x, i) => {
+    if (x === null || !isFinite(x)) return null;
+    for (const lag of [k, k + 1]) {
+      const y = i >= lag ? values[i - lag] : null;
+      if (y !== null && isFinite(y)) return pct ? x / y - 1 : x - y;
+    }
+    return null;
+  });
+}
+
+/** Why a percentage change is not offered for a series, or null where it is: a
+ *  change from a reading at or below zero divides by zero or flips its sign. */
+function pctBlocked(v: MacroVariable): string | null {
+  if (v.unit === "z") return "A z-score has no zero to measure a percentage from. Use Abs chg.";
+  const s = v.values.filter((x): x is number => x !== null && isFinite(x));
+  if (!s.length) return null;
+  const min = Math.min(...s);
+  return min > 0 ? null
+    : `Not defined for this series: it reaches ${fmtLevel(min, v)}, and a percentage change from a `
+      + "reading at or below zero divides by zero or flips sign. Use Abs chg.";
+}
+
+/** A change as a percentage of the earlier reading, signed. */
+function fmtPctChange(x: number): string {
+  return isFinite(x) ? `${signed(x * 100, 1)}%` : "—";
+}
+
 /** The months the popout shows, binned. Same rules as the scorecard's
  *  histograms (backend/core/relative_value.py `distribution`): equal-width bins
  *  over the history's range and today's value both, today's percentile as the
  *  share of months at or below it, quantiles by linear interpolation (numpy's
  *  default). The tails here are the outer 5% on each side, not 2.5%. */
-interface LevelDist {
+interface Dist {
   lo: number; hi: number; counts: number[];
   cur: number; pct: number; mean: number; n: number;
   p05: number; p95: number;
@@ -261,15 +314,16 @@ function quantile(sorted: number[], p: number): number {
   return i + 1 < sorted.length ? sorted[i] + (h - i) * (sorted[i + 1] - sorted[i]) : sorted[i];
 }
 
-function levelDist(values: (number | null)[], current: number | null | undefined,
-                   pctKnown?: number | null): LevelDist | null {
+/** `values` binned, with `current` on it; without one, the last value is today. */
+function histDist(values: (number | null)[], current?: number | null, pctKnown?: number | null): Dist | null {
   const s = values.filter((x): x is number => x !== null && isFinite(x));
   if (s.length < 2) return null;
   // The stored months are rounded to six significant figures (pipeline/macro.py
   // `_values`) and the latest reading is not; rounded the same way, the latest
   // month counts as at or below itself. The percentile printed is still the
   // tile's own where the run has one: a month that rounds onto today's value
-  // would otherwise count here and not there.
+  // would otherwise count here and not there. A change is computed here from
+  // the stored months, so the last one is today's as it stands.
   const cur = current !== null && current !== undefined && isFinite(current)
     ? Number(current.toPrecision(6)) : s[s.length - 1];
   const lo = Math.min(cur, ...s), hi = Math.max(cur, ...s);
@@ -318,16 +372,29 @@ function useWidth<T extends HTMLElement>(): [React.RefObject<T>, number] {
 const RED = "#DC2626";
 /** Height of the popout's two plots, the dated chart and the histogram. */
 const PLOT_H = 236;
+/** The row over the histogram that says whether today is extreme; the
+ *  histogram is that much shorter, so the two panels end level. */
+const NOTE_H = 24;
+
+/** Width of a character of the histogram's 9.5px monospace labels, near enough
+ *  to keep two labels apart. */
+const CH = 5.4;
 
 /**
- * Every month the popout shows, as a histogram, with today on it. The outer 5%
+ * Every month the popout shows, as a histogram, with today on it: the readings
+ * themselves or their twelve-month changes, which `fmt` prints. The outer 5%
  * of months on each side is tinted red behind a dashed cutoff, so a dot in the
- * tint is a level the history has rarely seen; bars at or below today's are
+ * tint is a value the history has rarely seen; bars at or below today's are
  * drawn darker, so the dark share of the area is the percentile printed above
  * the dot. The bars rise on opening, the dot runs in from the left edge to
  * today, then blinks.
  */
-function LevelHistogram({ v, d, height }: { v: MacroVariable; d: LevelDist; height: number }) {
+function Histogram({ d, fmt, asOf, label, noun, height }: {
+  d: Dist; fmt: (x: number) => string; asOf: string | null | undefined; label: string;
+  /** What one count is, for the tooltips: "month", or "12-month change". */
+  noun: string;
+  height: number;
+}) {
   const [ref, W] = useWidth<HTMLDivElement>();
   const H = height, padX = 12, top = 34, base = H - 32;
   const bins = d.counts.length;
@@ -340,34 +407,57 @@ function LevelHistogram({ v, d, height }: { v: MacroVariable; d: LevelDist; heig
   const curBin = Math.min(bins - 1, Math.max(0, Math.floor(((d.cur - d.lo) / span) * bins)));
   const x05 = x(d.p05), x95 = x(d.p95);
   const meanX = x(d.mean);
-  const fmt = (val: number) => fmtLevel(val, v);
+  // Ticks stay clear of the range's two ends, printed flush with the frame.
+  const loEnd = padX + fmt(d.lo).length * CH + 6, hiEnd = W - padX - fmt(d.hi).length * CH - 6;
   const ticks = niceTicks(d.lo, d.hi, Math.max(3, Math.round(plotW / 90)))
-    .filter((t) => x(t) > padX + 14 && x(t) < W - padX - 14);
+    .filter((t) => x(t) - (fmt(t).length * CH) / 2 > loEnd && x(t) + (fmt(t).length * CH) / 2 < hiEnd);
   // Today's tag sits over the dot but inside the frame; the cutoff labels sit
-  // under it, each on its own side of its line so neither runs into the other.
-  const tag = `${monthLabel(v.now?.as_of)}: ${fmt(d.cur)} · ${ordinal(d.pct)} pct`;
+  // under it, each beside its line: both inside the middle 90% where they fit
+  // there, else both outside it, else both to one side, whichever first keeps
+  // them in the frame, apart, and off the other's line. Failing all four, both
+  // go inside and the 95th a row higher. A narrow middle 90% (a series that
+  // spikes now and then, like the Chicago Fed index) had them print over each
+  // other.
+  const l05 = `5th pct ${fmt(d.p05)}`, l95 = `95th pct ${fmt(d.p95)}`;
+  const w05 = l05.length * CH, w95 = l95.length * CH;
+  type Side = "in" | "out";
+  const at05 = (s: Side) => (s === "in" ? [x05 + 4, x05 + 4 + w05] : [x05 - 4 - w05, x05 - 4]);
+  const at95 = (s: Side) => (s === "in" ? [x95 - 4 - w95, x95 - 4] : [x95 + 4, x95 + 4 + w95]);
+  const sides = ([["in", "in"], ["out", "out"], ["in", "out"], ["out", "in"]] as [Side, Side][]).find(([s05, s95]) => {
+    const [a, b] = [at05(s05), at95(s95)];
+    return a[0] >= padX && a[1] <= W - padX && b[0] >= padX && b[1] <= W - padX
+      && (a[1] + 8 <= b[0] || b[1] + 8 <= a[0]) && !(a[0] < x95 && x95 < a[1]) && !(b[0] < x05 && x05 < b[1]);
+  });
+  const [s05, s95]: [Side, Side] = sides ?? ["in", "in"];
+  const fit = (at: number, w: number, anchor: "start" | "end") =>
+    anchor === "start" ? Math.min(at, W - padX - w) : Math.max(at, padX + w);
+  const a05 = s05 === "in" ? "start" : "end", a95 = s95 === "in" ? "end" : "start";
+  const cutoffs: { xx: number; label: string; tx: number; anchor: "start" | "end"; ty: number }[] = [
+    { xx: x05, label: l05, anchor: a05, ty: top + 6, tx: fit(s05 === "in" ? x05 + 4 : x05 - 4, w05, a05) },
+    { xx: x95, label: l95, anchor: a95, ty: sides ? top + 6 : top - 7,
+      tx: fit(s95 === "in" ? x95 - 4 : x95 + 4, w95, a95) },
+  ];
+  const tag = `${monthLabel(asOf)}: ${fmt(d.cur)} · ${ordinal(d.pct)} pct`;
   const tagW = tag.length * 6.4;
   const tagX = Math.min(W - padX - tagW / 2, Math.max(padX + tagW / 2, cx));
-  const bar = (i: number) => fmtLevel(d.lo + (i / bins) * span, v) + " to " + fmtLevel(d.lo + ((i + 1) / bins) * span, v);
+  const bar = (i: number) => fmt(d.lo + (i / bins) * span) + " to " + fmt(d.lo + ((i + 1) / bins) * span);
+  const meanW = (`mean ${fmt(d.mean)}`.length * CH) / 2;
 
   return (
     <div ref={ref} className="w-full" style={{ height: H }}>
       {W > 0 && (
         <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="block overflow-visible" role="img"
-             aria-label={`${v.label}: histogram of ${d.n} months; latest ${fmt(d.cur)}, the ${ordinal(d.pct)} `
-               + `percentile; 90% of months between ${fmt(d.p05)} and ${fmt(d.p95)}`}>
+             aria-label={`${label}: histogram of ${d.n} ${noun}s; latest ${fmt(d.cur)}, the ${ordinal(d.pct)} `
+               + `percentile; 90% between ${fmt(d.p05)} and ${fmt(d.p95)}`}>
           <g className="hist-fade">
             <rect x={padX} y={top - 4} width={Math.max(0, x05 - padX)} height={base - top + 4} fill={RED} opacity={0.07} />
             <rect x={x95} y={top - 4} width={Math.max(0, W - padX - x95)} height={base - top + 4} fill={RED} opacity={0.07} />
-            {/* Each cutoff's label on the inner side of its line, which is always
-                inside the frame; the bars stop short of it. */}
-            {([[x05, `5th pct ${fmt(d.p05)}`, "start"], [x95, `95th pct ${fmt(d.p95)}`, "end"]] as const)
-              .map(([xx, label, anchor]) => (
-              <g key={label}>
-                <line x1={xx} x2={xx} y1={top - 4} y2={base} stroke={RED} strokeWidth={1}
+            {cutoffs.map((c) => (
+              <g key={c.label}>
+                <line x1={c.xx} x2={c.xx} y1={top - 4} y2={base} stroke={RED} strokeWidth={1}
                       strokeDasharray="3 2" opacity={0.6} />
-                <text x={xx + (anchor === "end" ? -4 : 4)} y={top + 6} textAnchor={anchor}
-                      fontSize={9.5} fill="#A33A2C" fontFamily="Consolas, ui-monospace, monospace">{label}</text>
+                <text x={c.tx} y={c.ty} textAnchor={c.anchor}
+                      fontSize={9.5} fill="#A33A2C" fontFamily="Consolas, ui-monospace, monospace">{c.label}</text>
               </g>
             ))}
           </g>
@@ -378,7 +468,7 @@ function LevelHistogram({ v, d, height }: { v: MacroVariable; d: LevelDist; heig
               <rect key={i} className="hist-bar" x={padX + i * bw + 0.6} y={base - h} width={Math.max(bw - 1.2, 0.8)}
                     height={h} fill="#2F4D73" opacity={i <= curBin ? 0.55 : 0.18}
                     style={{ animationDelay: `${120 + i * 18}ms` }}>
-                <title>{`${bar(i)}: ${c} month${c === 1 ? "" : "s"}`}</title>
+                <title>{`${bar(i)}: ${c} ${noun}${c === 1 ? "" : "s"}`}</title>
               </rect>
             );
           })}
@@ -395,7 +485,7 @@ function LevelHistogram({ v, d, height }: { v: MacroVariable; d: LevelDist; heig
             ))}
             <text x={padX} y={base + 14}>{fmt(d.lo)}</text>
             <text x={W - padX} y={base + 14} textAnchor="end">{fmt(d.hi)}</text>
-            <text x={Math.min(W - padX - 40, Math.max(padX + 40, meanX))} y={base + 27} textAnchor="middle">
+            <text x={Math.min(W - padX - meanW, Math.max(padX + meanW, meanX))} y={base + 27} textAnchor="middle">
               mean {fmt(d.mean)}</text>
           </g>
 
@@ -413,9 +503,8 @@ function LevelHistogram({ v, d, height }: { v: MacroVariable; d: LevelDist; heig
 }
 
 /** Whether today is in a tail, in words, as the histogram's headline. */
-function ExtremeNote({ d, v }: { d: LevelDist; v: MacroVariable }) {
+function ExtremeNote({ d, fmt }: { d: Dist; fmt: (x: number) => string }) {
   const above = d.cur > d.p95, below = d.cur < d.p05;
-  const fmt = (val: number) => fmtLevel(val, v);
   return above || below ? (
     <span className="rounded border border-[#DC2626]/40 bg-[#DC2626]/10 px-1.5 py-px text-[10.5px] font-semibold text-[#A33A2C]">
       Extreme: {above ? "above the 95th percentile, in the highest 5%" : "below the 5th percentile, in the lowest 5%"}
@@ -440,6 +529,7 @@ function SeriesPopout({ v, months, onClose }: { v: MacroVariable; months: string
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+  const [picked, setPicked] = useState<HistMode>(lastHistMode);
   if (typeof document === "undefined") return null;
 
   const region = regionOf(v);
@@ -448,7 +538,21 @@ function SeriesPopout({ v, months, onClose }: { v: MacroVariable; months: string
   const now = v.now;
   const kind = v.kind ? KIND[v.kind] : null;
   const first = v.values.findIndex((x) => x !== null);
-  const dist = levelDist(v.values, now?.value, now?.pct);
+  // The histogram: the readings, or their twelve-month changes. A percentage
+  // change kept from another tile falls back to the change in the unit where
+  // this series reaches zero.
+  const blocked = pctBlocked(v);
+  const mode: HistMode = picked === "pct" && blocked ? "abs" : picked;
+  const pick = (m: HistMode) => { lastHistMode = m; setPicked(m); };
+  let last = v.values.length - 1;
+  while (last >= 0 && v.values[last] === null) last--;
+  const series = mode === "level" ? v.values : changes(v.values, CHANGE_K, mode === "pct");
+  const noChange = mode !== "level" && last >= 0 && series[last] === null;
+  const dist = mode === "level" ? histDist(v.values, now?.value, now?.pct)
+    : noChange ? null : histDist(series);
+  const hfmt = mode === "level" ? (x: number) => fmtLevel(x, v)
+    : mode === "abs" ? (x: number) => fmtChange(x, v) : fmtPctChange;
+  const noun = mode === "level" ? "month" : "12-month change";
   const figures: [string, string, string?][] = now ? [
     ["Latest", fmtLevel(now.value, v), monthLabel(now.as_of)],
     ["3-month change", fmtChange(now.chg_3m, v)],
@@ -515,22 +619,34 @@ function SeriesPopout({ v, months, onClose }: { v: MacroVariable; months: string
             </div>
             <div className="min-w-0 rounded border border-lineSoft bg-white">
               <div className="flex h-7 items-center justify-between gap-2 border-b border-lineSoft px-3 text-[10.5px] text-muted">
-                <span className="truncate"><span className="label mr-2">Distribution</span>{dist ? `${dist.n} months` : ""}</span>
-                {dist && <ExtremeNote d={dist} v={v} />}
+                <span className="truncate"><span className="label mr-2">Distribution</span>
+                  {dist ? (mode === "level" ? `${dist.n} months` : `${dist.n} 12-month changes`) : ""}</span>
+                <Toggle label="Histogram of" value={mode} onChange={pick} options={HIST_MODES} titles={HIST_TITLES}
+                        disabled={blocked ? { pct: blocked } : undefined} />
+              </div>
+              <div className="flex items-center px-3" style={{ height: NOTE_H }}>
+                {dist && <ExtremeNote d={dist} fmt={hfmt} />}
               </div>
               <div className="px-1">
-                {dist ? <LevelHistogram v={v} d={dist} height={PLOT_H} />
-                      : <div className="grid place-items-center text-[11px] text-muted" style={{ height: PLOT_H }}>
-                          Too few months for a histogram.</div>}
+                {dist ? <Histogram key={mode} d={dist} fmt={hfmt} asOf={now?.as_of} label={v.label} noun={noun}
+                                   height={PLOT_H - NOTE_H} />
+                      : <div className="grid place-items-center px-4 text-center text-[11px] text-muted"
+                             style={{ height: PLOT_H - NOTE_H }}>
+                          {noChange ? "The latest month has no reading twelve months earlier to measure a change from."
+                                    : "Too few months for a histogram."}</div>}
               </div>
             </div>
           </div>
           <p className="mt-1 text-[10.5px] leading-snug text-muted">
             Month-end readings as the page stores them; percentile, changes, range and the histogram are against
             the months shown, from {monthLabel(months[Math.max(first, 0)])}. Left, shaded: the market episodes drawn on every chart
-            in the terminal (editorial dates, not model output). Right, tinted red: the lowest and highest 5% of
-            those months, beyond the dashed 5th and 95th percentiles; darker bars are the months at or below the
-            latest reading, the red dot.
+            in the terminal (editorial dates, not model output). Right, {mode === "level" ? "the readings" : <>
+            each month&apos;s change over twelve months, {mode === "pct" ? "as a percentage of the earlier reading"
+            : "in the series' own unit"} (against the month before where a release was skipped, as the 12-month
+            change above), so its percentile is today&apos;s change among them, not the level&apos;s</>}; tinted
+            red, the lowest and highest 5% of {mode === "level" ? "those months" : "those changes"}, beyond the
+            dashed 5th and 95th percentiles; darker bars are the {mode === "level" ? "months" : "changes"} at or
+            below the latest one, the red dot.
           </p>
 
           <div className="mt-4 grid gap-5 md:grid-cols-2">

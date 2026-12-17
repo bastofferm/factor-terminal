@@ -85,25 +85,37 @@ export function LicenceNotes({ licences, only }: { licences: DataLicence[]; only
   );
 }
 
-/** A small two-way or n-way toggle, styled like the page tab bar but quieter. */
+/** A small two-way or n-way toggle, styled like the page tab bar but quieter.
+ *  An option in `disabled` is greyed out and cannot be picked; its reason shows
+ *  on hover. It stays a live element rather than a disabled one, which some
+ *  browsers would show no tooltip for. */
 export function Toggle<T extends string>({
-  value, options, onChange, label,
+  value, options, onChange, label, titles, disabled,
 }: {
   value: T;
   options: readonly (readonly [T, string])[];
   onChange: (v: T) => void;
   label: string;
+  /** What each option shows, on hover. */
+  titles?: Partial<Record<T, string>>;
+  /** Options that cannot be picked here, each with the reason. */
+  disabled?: Partial<Record<T, string>>;
 }) {
   return (
     <div role="radiogroup" aria-label={label}
          className="inline-flex rounded border border-line bg-white p-0.5">
-      {options.map(([v, text]) => (
-        <button key={v} role="radio" aria-checked={value === v} onClick={() => onChange(v)}
-                className={"rounded px-2 py-0.5 text-[11px] transition " + (value === v
-                  ? "bg-navy2 text-white" : "text-navy hover:bg-lineSoft/60")}>
-          {text}
-        </button>
-      ))}
+      {options.map(([v, text]) => {
+        const off = disabled?.[v];
+        return (
+          <button key={v} role="radio" aria-checked={value === v} aria-disabled={off ? true : undefined}
+                  title={off ?? titles?.[v]} onClick={() => { if (!off) onChange(v); }}
+                  className={"rounded px-2 py-0.5 text-[11px] transition " + (value === v
+                    ? "bg-navy2 text-white"
+                    : off ? "cursor-not-allowed text-muted/60" : "text-navy hover:bg-lineSoft/60")}>
+            {text}
+          </button>
+        );
+      })}
     </div>
   );
 }
