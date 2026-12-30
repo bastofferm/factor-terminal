@@ -18,8 +18,14 @@ judges it on a span of history the search never saw.
 Lens, Operations, Data Health. Regenerate with
 `python -m scripts.capture_screenshots` while the app is running.*
 
-**[Watch the film](screenshots/factor-terminal-film.mp4)** — 2m 21s, narrated,
-through all eight tabs. Recorded from the running app rather than mocked up, so
+**[Watch the tour](https://bastofferm.github.io/factor-terminal/)** — the project
+site, with a narrated film through every section including the return forecasts,
+relative value and macro pages, in German (4m 26s) and English (3m 34s). It is
+built by `python -m scripts.make_site_film`; see [site/README.md](site/README.md).
+
+Two earlier films cover the risk model only.
+**[The first](screenshots/factor-terminal-film.mp4)** — 2m 21s, narrated,
+through the eight tabs there were then. Recorded from the running app rather than mocked up, so
 what it shows is what the repository does. There is also a
 **[sales-desk cut](screenshots/factor-terminal-film-floor.mp4)** of the same
 tour, 2m 29s: deeper voice, faster read, a pulse under it instead of a pad.

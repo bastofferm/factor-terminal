@@ -47,6 +47,11 @@ desktop.ini
 # the silent picture here; only the finished mp4 is tracked.
 screenshots/_film/
 
+# The GitHub Pages film and its intermediates: built by make_site_film, published on
+# the gh-pages branch, never on main.
+site/media/
+site/_work/
+
 # R session leftovers. No R source is tracked here — these are dropped into
 # whatever directory an ad hoc console happens to start in, Documentation so
 # far, and there is no reason for any of them to reach the repository.
