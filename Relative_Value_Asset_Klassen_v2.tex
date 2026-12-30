@@ -1,0 +1,537 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric,arrows.meta,positioning,calc,fit,backgrounds}
+
+% ---------- look ----------
+\definecolor{accent}{HTML}{163A5F}
+\definecolor{accent2}{HTML}{4E6E8E}
+\definecolor{tint}{HTML}{EEF2F6}
+\definecolor{ink}{HTML}{1A1A1A}
+\definecolor{pos}{HTML}{2E7D4F}
+\definecolor{neg}{HTML}{B03A2E}
+\definecolor{mid}{HTML}{8A6D1E}
+
+\usetheme{default}
+\setbeamertemplate{navigation symbols}{}
+\setbeamercolor{frametitle}{fg=accent}
+\setbeamercolor{title}{fg=accent}
+\setbeamercolor{normal text}{fg=ink}
+\setbeamercolor{structure}{fg=accent2}
+\setbeamerfont{frametitle}{size=\large,series=\bfseries}
+\setbeamertemplate{itemize item}{\color{accent2}\textbullet}
+\setbeamertemplate{itemize subitem}{\color{accent2}--}
+\setbeamertemplate{footline}{%
+  \hspace{1em}\color{accent2}\tiny Relative Value über Anlageklassen \hfill \insertframenumber\hspace{1em}\vspace{0.6em}}
+\setbeamertemplate{frametitle}{\vspace{0.4em}\insertframetitle\par\vspace{-0.2em}{\color{accent}\rule{\linewidth}{0.6pt}}}
+
+\newcommand{\src}[1]{\vfill{\tiny\color{accent2}#1}}
+\newcommand{\infobox}[1]{\colorbox{tint}{\parbox{\dimexpr\linewidth-2\fboxsep}{\small\raggedright #1}}}
+
+\title{Relative Value über Anlageklassen}
+\subtitle{Methodik, Mathematik, Timing -- mit Case Study (November 2026)}
+\author{Bastian Offermann}
+\date{26. November 2026}
+
+\begin{document}
+\raggedright
+
+% =============================================================
+\begin{frame}[plain]
+\vspace{2.5em}
+{\color{accent}\Huge\bfseries Relative Value über Anlageklassen}\\[0.8em]
+{\color{accent2}\large Methodik, Mathematik und Timing -- mit Case Study (November 2026)}\\[2.5em]
+{\color{accent}\rule{0.5\linewidth}{1pt}}\\[0.8em]
+Bastian Offermann \quad\textbullet\quad 26.~November 2026\\[3em]
+{\tiny\color{accent2}Zu Lern- und Diskussionszwecken. Keine Anlageberatung. Marktdaten aus öffentlichen Quellen, Stand jeweils angegeben.}
+\end{frame}
+
+% =============================================================
+\begin{frame}{Grundidee: Erwartete Rendite pro Risikoeinheit vergleichen}
+\begin{columns}[T]
+\column{0.55\linewidth}
+\begin{itemize}
+\item Relative Value fragt nicht \emph{„Ist Aktie X gut?“}, sondern \emph{„Was ist im Vergleich zu den Alternativen und zur eigenen Historie billig?“}
+\item Jede Anlageklasse wird in eine \textbf{gemeinsame Währung} übersetzt: erwartete reale Überschussrendite
+\[
+\mathbb{E}[R_i^{ex}] = \mathbb{E}[R_i] - r_f
+\]
+\item Danach Normierung auf Risiko und Historie
+\[
+\text{SR}_i = \frac{\mathbb{E}[R_i^{ex}]}{\sigma_i},\qquad
+z_i = \frac{x_{i,t}-\bar{x}_i}{s_i}
+\]
+\item Bewertung = \textbf{Anker} (Horizont 3--10 Jahre), Timing = \textbf{Overlay} (Horizont 1--12 Monate)
+\end{itemize}
+\column{0.42\linewidth}
+\infobox{\textbf{Drei Fehlerquellen}\\[3pt]
+1.~Falscher Vergleichsmaßstab (nominal vs.\ real, Brutto- vs.\ Nettospread)\\[2pt]
+2.~Strukturbrüche: historische Mittelwerte gelten nicht mehr\\[2pt]
+3.~Value Trap: „billig“, weil die Fundamentaldaten gleich wegbrechen}
+\end{columns}
+\end{frame}
+
+% =============================================================
+\begin{frame}{Prozess im Überblick}
+\centering
+\resizebox{0.97\linewidth}{!}{%
+\begin{tikzpicture}[
+  node distance=0.45cm and 0.55cm,
+  stp/.style={rectangle, rounded corners=2pt, draw=accent, fill=tint, text width=2.55cm, minimum height=1.05cm, align=center, font=\scriptsize},
+  dec/.style={diamond, aspect=2.1, draw=accent, fill=white, text width=1.55cm, align=center, font=\scriptsize, inner sep=1pt},
+  outp/.style={rectangle, rounded corners=2pt, draw=accent, fill=accent, text=white, text width=2.55cm, minimum height=1.05cm, align=center, font=\scriptsize\bfseries},
+  arr/.style={-{Stealth[length=2mm]}, thick, color=accent2}
+]
+\node[stp] (data) {\textbf{1 Daten}\\Preise, Gewinne,\\Zinsen, Spreads, Makro};
+\node[stp, right=of data] (er) {\textbf{2 Erwartete Rendite}\\je Anlageklasse (Bausteine)};
+\node[stp, right=of er] (norm) {\textbf{3 Normieren}\\real, risiko-\\adjustiert, $z$-Score};
+\node[stp, right=of norm] (pair) {\textbf{4 Relativ vergleichen}\\Paare \& Querschnitt};
+\node[stp, below=0.9cm of pair] (timing) {\textbf{5 Timing-Overlay}\\Trend, Carry,\\Makro, Sentiment};
+\node[stp, left=of timing] (score) {\textbf{6 Conviction-Score}\\$S=\sum_k w_k z_k$};
+\node[dec, left=of score] (band) {$|\Delta S|>\delta$?};
+\node[outp, left=of band] (port) {\textbf{7 Portfolio}\\Tilts im\\TE-Budget};
+\node[stp, below=0.9cm of port] (mon) {\textbf{8 Monitoring}\\Attribution,\\Review-Regeln};
+\node[stp, right=1.9cm of mon, fill=white] (hold) {Halten\\(keine Transaktion)};
+
+\draw[arr] (data) -- (er);
+\draw[arr] (er) -- (norm);
+\draw[arr] (norm) -- (pair);
+\draw[arr] (pair) -- (timing);
+\draw[arr] (timing) -- (score);
+\draw[arr] (score) -- (band);
+\draw[arr] (band) -- node[above, font=\tiny]{ja} (port);
+\draw[arr] (band) |- node[pos=0.25, right, font=\tiny]{nein} (hold);
+\draw[arr] (port) -- (mon);
+\draw[arr] (hold) -- (mon);
+\draw[arr] (mon.west) -- ++(-0.45,0) |- (data.west);
+\node[font=\tiny, color=accent2, rotate=90] at ($(mon.west)+(-0.55,1.5)$) {Feedback};
+\end{tikzpicture}}
+\src{Schritte 1--4: Bewertung (strategisch). Schritte 5--6: Timing (taktisch). $\Delta S=S-S^{alt}$: Score-Änderung seit der letzten Anpassung. Das No-Trade-Band $\delta$ verhindert Überhandeln (Hysterese).}
+\end{frame}
+
+% =============================================================
+\begin{frame}{Aktien: Bausteine der erwarteten Rendite}
+\begin{columns}[T]
+\column{0.55\linewidth}
+\textbf{Grinold-Kroner-Zerlegung}
+\[
+\mathbb{E}[R] \approx \frac{D}{P} - \Delta S + i + g + \frac{\Delta (P/E)}{T}
+\]
+{\small $D/P$: Dividendenrendite, $\Delta S$: Nettoverwässerung (Buybacks negativ), $i+g$: nominales Gewinnwachstum, $\Delta(P/E)/T$: Bewertungsänderung p.\,a.}\\[4pt]
+\textbf{Gordon-Modell} (Payout $b$, ROE):
+\[
+\frac{P}{E} = \frac{1-b}{k-g},\quad g=b\cdot\text{ROE}\;\Rightarrow\; k=\frac{E}{P}\ \text{wenn ROE}=k
+\]
+$\Rightarrow$ Die \textbf{Earnings Yield} $E/P$ ist ein guter Schätzer der \emph{realen} Aktienrendite, weil Gewinne mit der Inflation mitwachsen.
+\column{0.42\linewidth}
+\textbf{Kennzahlen}
+\begin{itemize}
+\item Forward $E/P$ (12M-Konsens): reagiert schnell, aber Analysten-Bias
+\item CAPE $=P\,/\,\overline{E}^{\,real}_{10J}$: glättet Zyklus, aber träge bei Strukturwandel
+\item Excess CAPE Yield:
+\[
+\text{ECY}=\frac{1}{\text{CAPE}}-y^{real}_{10J}
+\]
+\item Relativbewertung Regionen: $\frac{(P/E)_A}{(P/E)_B}$ vs.\ eigener Historie, \textbf{sektorbereinigt}
+\end{itemize}
+\end{columns}
+\end{frame}
+
+% =============================================================
+\begin{frame}{Staatsanleihen: Rendite, Laufzeitprämie, Inflation}
+\begin{columns}[T]
+\column{0.52\linewidth}
+\textbf{Erwartete Rendite über Horizont $h$}
+\[
+\mathbb{E}[R_h] \approx y + \text{RD} - D_{mod}\,\Delta y + \tfrac{1}{2}C\,(\Delta y)^2
+\]
+$y$: Rendite, RD: Roll-down, $D_{mod}$: Duration, $C$: Konvexität
+
+\textbf{Zerlegung der langen Rendite}
+\[
+y_n = \underbrace{\tfrac{1}{n}\textstyle\sum_{j=0}^{n-1}\mathbb{E}_t[r_{t+j}]}_{\text{erwartete Leitzinsen}} + \underbrace{\text{TP}_n}_{\text{Laufzeitprämie}}
+\]
+TP-Schätzung: ACM- oder Kim-Wright-Modell.
+\column{0.45\linewidth}
+\textbf{Real vs.\ nominal}
+\[
+\pi^{BE} = y^{nom} - y^{real}
+\]
+Liegt die erwartete Inflation über $\pi^{BE}$, sind inflationsgeschützte Anleihen relativ billig.
+
+\textbf{Carry \& Break-even}
+\[
+\text{Carry}=y-r_{kurz}+\text{RD},\qquad
+\Delta y^{*}=\frac{\text{Carry}}{D_{mod}}
+\]
+$\Delta y^*$: Renditeanstieg, den der Carry über ein Jahr abfedert.
+\end{columns}
+\end{frame}
+
+% =============================================================
+\begin{frame}{Credit: Spread zerlegen, nicht nur ablesen}
+\begin{columns}[T]
+\column{0.52\linewidth}
+\textbf{Spread-Zerlegung}
+\[
+s = \underbrace{\text{PD}\cdot\text{LGD}}_{\text{erwarteter Verlust}} + \underbrace{\lambda}_{\text{Risikoprämie}} + \underbrace{\ell}_{\text{Liquidität}}
+\]
+\textbf{Erwartete Überschussrendite (1 Jahr)}
+\[
+\mathbb{E}[R^{ex}] \approx s - \text{PD}\cdot\text{LGD} - D_s\,\Delta s
+\]
+\textbf{Break-even-Ausfallrate}
+\[
+\text{PD}^{*} = \frac{s}{\text{LGD}}
+\]
+\column{0.45\linewidth}
+\textbf{Bezug zu Aktien (Merton)}\\
+Unternehmensanleihe $=$ risikolose Anleihe $-$ Put auf das Firmenvermögen:
+\[
+s \uparrow \;\text{wenn}\; \sigma_V\uparrow\ \text{oder}\ \tfrac{\text{Schulden}}{V}\uparrow
+\]
+$\Rightarrow$ High Yield ist teils „verkappte Aktie“. Vergleich: Spread je Einheit Aktienvolatilität bzw.\ je Einheit Leverage.
+
+\textbf{Querschnitt:} BBB vs.\ BB vs.\ CCC, Spread pro Turn Leverage, Dispersion.
+\end{columns}
+\end{frame}
+
+% =============================================================
+\begin{frame}{Rohstoffe und Währungen}
+\begin{columns}[T]
+\column{0.49\linewidth}
+\textbf{Rohstoff-Futures}
+\[
+R_{F} = \underbrace{\Delta S/S}_{\text{Spot}} + \underbrace{\text{RY}}_{\text{Roll}} + \underbrace{r_f}_{\text{Collateral}}
+\]
+\[
+\text{RY}\approx \frac{F_1-F_2}{F_2}\cdot\frac{12}{m_2-m_1}
+\]
+Backwardation ($F_1>F_2$) $\Rightarrow$ positiver Roll. Theorie der Lagerhaltung: knappe Lager $\leftrightarrow$ Backwardation.\\[3pt]
+Bewertung: Preis vs.\ Grenzkosten der Produktion, reale Preise vs.\ Langfristmittel.
+\column{0.48\linewidth}
+\textbf{Währungen}
+\[
+\mathbb{E}[R^{FX}] \approx \underbrace{(i_{\text{long}}-i_{\text{fund}})}_{\text{Carry}} + \underbrace{\kappa\,(q^{*}-q_t)}_{\text{Mean Reversion}}
+\]
+Long-Position in einer Währung, finanziert in der Funding-Währung. $q$: realer Wechselkurs als Preis der Long-Währung (steigt bei Aufwertung), $q^*$: fairer Wert (PPP, BEER/FEER).\\[3pt]
+UIP gilt empirisch kurzfristig nicht $\Rightarrow$ Carry verdient im Schnitt eine Prämie, mit Crash-Risiko (negative Schiefe).\\[3pt]
+Bewertung braucht Jahre, um sich durchzusetzen; Halbwertszeit von PPP-Abweichungen typischerweise 3--5 Jahre.
+\end{columns}
+\end{frame}
+
+% =============================================================
+\begin{frame}{Anlageklassen vergleichen: drei Standardpaare}
+\begin{columns}[T]
+\column{0.32\linewidth}
+\infobox{\textbf{Aktien vs.\ Anleihen}\\[3pt]
+\(
+\text{ERP}=\frac{E}{P}-y^{real}_{10J}
+\)\\[3pt]
+Niedrige ERP: Aktien relativ teuer. Reale statt nominale Rendite verwenden („Fed-Modell“ ist nominal und deshalb verzerrt).}
+\column{0.32\linewidth}
+\infobox{\textbf{Credit vs.\ Aktien}\\[3pt]
+\(
+\frac{s-\text{EL}}{\sigma_{HY}}\ \text{vs.}\ \frac{\text{ERP}}{\sigma_{Eq}}
+\)\\[3pt]
+Überschussrendite je Risikoeinheit. HY mit Spread-Duration $\approx 3$--$4$ hat ca.\ halbe Aktienvolatilität.}
+\column{0.32\linewidth}
+\infobox{\textbf{Region vs.\ Region}\\[3pt]
+\(
+\frac{(P/E)_{EU}}{(P/E)_{US}}
+\)\ und ERP-Differenz\\[3pt]
+Nur sektorbereinigt aussagekräftig: Tech-Anteil USA vs.\ Financials/Energie in Europa.}
+\end{columns}
+\vspace{1em}
+\textbf{Aggregation zu einem Signal}
+\[
+\text{Value}_i = \frac{1}{K}\sum_{k=1}^{K} z_{i,k},\qquad z_{i,k}=\text{clip}\!\left(\frac{x_{i,k}-\bar x_{i,k}}{s_{i,k}},-3,3\right)
+\]
+Rollierendes Fenster (z.\,B.\ 20 Jahre) oder expandierend; Winsorisierung gegen Ausreißer.
+\end{frame}
+
+% =============================================================
+\begin{frame}{Prüfen, ob die Bewertung prognostiziert}
+\begin{columns}[T]
+\column{0.55\linewidth}
+\textbf{Prognoseregression}
+\[
+R_{t\to t+h} = \alpha + \beta\,\text{Val}_t + \varepsilon_{t+h}
+\]
+\begin{itemize}
+\item Überlappende Beobachtungen $\Rightarrow$ Hodrick-Standardfehler (1992) oder Bootstrap statt Newey-West
+\item Out-of-Sample-$R^2$ (Campbell-Thompson), $\bar R_t$: Mittelwert bis $t-1$:
+\[
+R^2_{OS} = 1-\frac{\sum (R_t-\hat R_t)^2}{\sum (R_t-\bar R_t)^2}
+\]
+\item Typischer Befund: $R^2$ für 10 Jahre hoch, für 1 Jahr fast null
+\end{itemize}
+\column{0.42\linewidth}
+\infobox{\textbf{Konsequenz}\\[3pt]
+Bewertung bestimmt die \emph{Höhe} der Langfristrendite, kaum den \emph{Zeitpunkt}.\\[4pt]
+Daher: Bewertung als langsames Signal mit kleinem Gewicht pro Monat; Timing-Signale entscheiden über Einstieg und Größe der Abweichung.}\\[6pt]
+\infobox{\textbf{Vorsicht bei langem Horizont}\\[3pt]
+Bei $h=120$ Monaten liefern 50 Jahre Daten nur 5 unabhängige Beobachtungen; Newey-West unterschätzt dann die Unsicherheit.\\[3pt]
+Das lange $R^2$ ist durch die Überlappung (Boudoukh, Richardson \& Whitelaw 2008) und den Stambaugh-Bias überzeichnet.}
+\end{columns}
+\end{frame}
+
+% =============================================================
+\begin{frame}{Timing I: Trend und Carry}
+\begin{columns}[T]
+\column{0.5\linewidth}
+\textbf{Time-Series Momentum}
+\[
+x_t = \text{sign}\!\left(r_{t-12,t-1}\right)\cdot\frac{\sigma^{target}}{\hat\sigma_t}
+\]
+$\hat\sigma_t$: EWMA-Volatilität ex ante, z.\,B.\ $\hat\sigma^2_t=\lambda\hat\sigma^2_{t-1}+(1-\lambda)r^2_{t-1}$, $\lambda=0.94$ (RiskMetrics, Tagesdaten).
+
+\textbf{Gleitender Durchschnitt}
+\[
+\text{Signal}=\mathbf{1}\{P_t > \text{SMA}_{10M}\}
+\]
+Ziel ist nicht Prognose, sondern \textbf{Verlustbegrenzung} bei Bewertungs-Trades (Value Trap vermeiden).
+\column{0.47\linewidth}
+\textbf{Carry je Anlageklasse}\\[2pt]
+{\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+Klasse & Carry \\
+\midrule
+Aktien & Dividendenrendite $-r_f$ \\
+Anleihen & $y-r_{kurz}+$ Roll-down \\
+Credit & $s-$ erwarteter Verlust \\
+Rohstoffe & Roll Yield \\
+Währungen & $i_{\text{long}}-i_{\text{fund}}$ \\
+\bottomrule
+\end{tabular}}
+
+\vspace{4pt}
+Carry $=$ Rendite, wenn sich Preise nicht bewegen. Carry-Rangfolge über Klassen ist ein robustes Querschnittssignal.
+\end{columns}
+\end{frame}
+
+% =============================================================
+\begin{frame}{Timing II: Makro-Regime und Sentiment}
+\begin{columns}[T]
+\column{0.5\linewidth}
+\textbf{Regime-Quadranten} (Wachstum $\times$ Inflation, gemessen über Überraschungs- oder Momentum-Indizes)\\[4pt]
+\begin{tikzpicture}[scale=0.85, every node/.style={font=\scriptsize}]
+\draw[-{Stealth}, accent2] (0,0) -- (4.6,0) node[right]{Wachstum $\uparrow$};
+\draw[-{Stealth}, accent2] (2.3,-1.9) -- (2.3,2.1) node[above]{Inflation $\uparrow$};
+\node[align=center] at (3.5,1.1) {Reflation\\Rohstoffe, Value};
+\node[align=center] at (1.1,1.1) {Stagflation\\Cash, TIPS, Gold};
+\node[align=center] at (3.5,-1.0) {Goldilocks\\Aktien, Credit};
+\node[align=center] at (1.1,-1.0) {Rezession\\Staatsanleihen};
+\end{tikzpicture}
+\column{0.47\linewidth}
+\textbf{Sentiment \& Positionierung (konträr)}
+\begin{itemize}
+\item Volatilität: VIX, MOVE, Termstruktur
+\item Fondsflüsse, CFTC-Positionierung, Umfragen
+\item Spread-Momentum: 3M-Änderung von HY-OAS
+\end{itemize}
+\textbf{Kombination \& Disziplin}
+\[
+S_i = w_V\,z^{Val}_i + w_T\,z^{Trend}_i + w_C\,z^{Carry}_i + w_M\,z^{Makro}_i
+\]
+Handeln nur wenn $|S_i-S_i^{alt}|>\delta$ (No-Trade-Band); Review-Trigger bei Drawdown $>$ x\,\% des Tilt-Risikos.
+\end{columns}
+\end{frame}
+
+% =============================================================
+\begin{frame}{Vom Signal zum Portfolio}
+\begin{columns}[T]
+\column{0.55\linewidth}
+\textbf{Black-Litterman}: Signale als Views $q$ mit Unsicherheit $\Omega$
+\[
+\mu_{BL}=\left[(\tau\Sigma)^{-1}+P^\top\Omega^{-1}P\right]^{-1}\left[(\tau\Sigma)^{-1}\Pi+P^\top\Omega^{-1}q\right]
+\]
+$\Pi=\delta\Sigma w_{SAA}$: implizite Gleichgewichtsrenditen, $P$: View-Matrix (z.\,B.\ Europa $-$ USA).
+
+\textbf{Aktive Gewichte im TE-Budget}
+\[
+\max_{a}\ a^\top(\mu_{BL}-\Pi)\quad\text{u.\,d.\,N.}\quad \sqrt{a^\top\Sigma a}\le \text{TE}^{max},\ \ \mathbf{1}^\top a=0
+\]
+{\small Nur der View-Teil $\mu_{BL}-\Pi$ zählt. Mit $a^\top\mu_{BL}$ wäre selbst ohne Views $a\propto w_{SAA}-w_{GMV}\neq0$: Der Optimierer würde dauerhaft riskante Klassen übergewichten (Beta-Drift, Roll 1992). Alternativ: $a^\top\Sigma w_{SAA}=0$ fordern.}
+\column{0.42\linewidth}
+\textbf{Heuristiken in der Praxis}
+\begin{itemize}
+\item Tilt proportional zum Score, gedeckelt: $a_i=\text{clip}(k\,S_i,\pm a^{max})$
+\item Risiko-Parität der Views: jeder View bekommt ähnlichen TE-Beitrag
+\item Umsetzung über Futures/ETFs (schnell, günstig), Zielfonds für Struktur
+\item Asymmetrie mit Optionen ausdrücken, wenn Bewertung und Trend sich widersprechen
+\end{itemize}
+\end{columns}
+\end{frame}
+
+% =============================================================
+\begin{frame}{Case Study: Marktdaten (Mitte November 2026)}
+\centering\small
+\begin{tabular}{@{}llrl@{}}
+\toprule
+Kennzahl & Markt & Wert & Stand / Quelle \\
+\midrule
+Forward-KGV (12M) & S\&P 500 & 17,7 & 05.11.\ FactSet \\
+\quad 10J- / 25J-Durchschnitt & S\&P 500 & 19,1 / 16,4 & 05.11.\ FactSet \\
+Shiller CAPE & S\&P 500 & 40,3 & Mitte Nov.\ CFA Institute \\
+Forward-KGV (12M) & STOXX Europe 600 & $\approx$14 & 20.11.\ MoneyWeek \\
+10J Treasury nominal & USA & 5,14\,\% & 13.11.\ Tipswatch \\
+10J TIPS real & USA & 2,87\,\% & 13.11.\ Tipswatch \\
+10J Breakeven-Inflation & USA & 2,26\,\% & 13.11.\ Tipswatch \\
+10J Bund nominal & Deutschland & 3,26\,\% & 09.11.\ Trading Economics \\
+OAS Investment Grade / BBB & USA & 91 / 113 bp & 09.11.\ ICE BofA \\
+OAS High Yield / CCC & USA & 334 / 1.311 bp & 09.11.\ ICE BofA \\
+Moody's Ausfallprognose Dez.\ 2026 & US Spec.\ Grade & 3,7\,\% & Aug.\ 2026, Moody's \\
+\bottomrule
+\end{tabular}
+\src{Daten mit unterschiedlichem Stichtag innerhalb von zwei Wochen; für eine Illustration ausreichend, für eine echte Entscheidung auf einen Stichtag (z.\,B.\ Bloomberg) vereinheitlichen.}
+\end{frame}
+
+% =============================================================
+\begin{frame}{Case Study 1: US-Aktien vs.\ US-Staatsanleihen}
+\begin{columns}[T]
+\column{0.53\linewidth}
+\textbf{Forward-Basis}
+\[
+\frac{E}{P}=\frac{1}{17{,}7}=5{,}65\,\%
+\]
+\[
+\text{ERP}=5{,}65-2{,}87=\mathbf{2{,}78\,\%}
+\]
+\textbf{CAPE-Basis}
+\[
+\frac{1}{\text{CAPE}}=\frac{1}{40{,}3}=2{,}48\,\%
+\]
+\[
+\text{ECY}=2{,}48-2{,}87=\mathbf{-0{,}39\,\%}
+\]
+\textbf{Historischer Vergleich}\\
+Forward-KGV 7\,\% unter 10J-Schnitt, aber 8\,\% über 25J-Schnitt.
+\column{0.44\linewidth}
+\infobox{\textbf{Interpretation}\\[3pt]
+Die beiden Maße widersprechen sich: Das Forward-KGV ist gefallen, weil die Gewinnschätzungen stark gestiegen sind, nicht weil Preise gefallen sind.\\[3pt]
+CAPE sagt: Gegenüber realen Anleihen mit fast 3\,\% bieten US-Aktien über 10 Jahre \textbf{keine Prämie}.\\[3pt]
+Konsensgewinne sind historisch zu optimistisch: Mit 5\,\% Abschlag sinkt die Forward-ERP auf $\approx2{,}50\,\%$.\\[3pt]
+Urteil: \textcolor{neg}{\textbf{US-Aktien relativ teuer vs.\ TIPS}}, abhängig davon, ob die Gewinne halten.}
+\end{columns}
+\end{frame}
+
+% =============================================================
+\begin{frame}{Case Study 2: High Yield vs.\ Investment Grade vs.\ Aktien}
+\small
+{\centering\footnotesize
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+ & OAS & PD & EL & $s-\text{EL}$ & $\text{PD}^{*}$ & Puffer $\Delta s^{*}$ & je Risiko- \\
+ & bp & p.\,a. & bp & bp & & bp p.\,a. & einheit \\
+\midrule
+HY, PD laut Moody's & 334 & 3,7\,\% & 222 & \textbf{112} & 5,6\,\% & 32 & 0,14 \\
+HY, Sensitivität & 334 & 2,0\,\% & 120 & 214 & 5,6\,\% & 61 & 0,27 \\
+Investment Grade & 91 & 0,1\,\% & 6 & 85 & 1,5\,\% & 12 & 0,21 \\
+US-Aktien (ERP) & & & & 278 & & & 0,17 \\
+\bottomrule
+\end{tabular}\par}
+{\scriptsize\color{accent2} $\text{EL}=\text{PD}\cdot\text{LGD}$, LGD $=60\,\%$; $\text{PD}^{*}=s/\text{LGD}$; $\Delta s^{*}=(s-\text{EL})/D_s$; je Risikoeinheit $=(s-\text{EL})/\sigma$. Annahmen: HY $D_s\approx3{,}5$, $\sigma=8\,\%$; IG $D_s\approx7$, $\sigma=4\,\%$, PD 0,1\,\% (historischer IG-Schnitt); US-Aktien $\sigma=16\,\%$.\par}
+
+\vspace{0.5em}
+\begin{columns}[T]
+\column{0.49\linewidth}
+\infobox{\textbf{Lesart}\\[3pt]
+Moody's zählt Emittenten inkl.\ Kredite; für den HY-Anleiheindex sind 3,7\,\% eher zu hoch. Bei 2\,\% verdoppelt sich der Puffer fast.\\[3pt]
+IG: kleinerer Puffer (doppelte Spread-Duration), aber mehr Rendite je Risikoeinheit. Break-even-PD 15-fach über der Annahme (HY: 1,5-fach).}
+\column{0.49\linewidth}
+\infobox{\textbf{Interpretation}\\[3pt]
+Mit der Moody's-Rate bleibt wenig Prämie; 32\,bp Ausweitung zehren sie auf. Timing negativ: HY-Spreads in drei Monaten ca.\ $+19\,\%$, CCC $+29\,\%$ (Trefis), Dispersion nahe Rekordhoch.\\[3pt]
+Urteil: \textcolor{neg}{\textbf{HY untergewichten}}, Qualität (IG/BB) bevorzugen, wegen Risikoeinheit und Trend, nicht wegen des Puffers.}
+\end{columns}
+\end{frame}
+
+% =============================================================
+\begin{frame}{Case Study 3: Europa vs.\ USA (Aktien)}
+\begin{columns}[T]
+\column{0.53\linewidth}
+\textbf{Relatives KGV}
+\[
+\frac{14{,}0}{17{,}7}=0{,}79\ \Rightarrow\ \text{21\,\% Abschlag}
+\]
+\textbf{ERP Europa} (Annahme Inflationserwartung 2,0\,\% = EZB-Ziel)
+\[
+y^{real}_{Bund}\approx 3{,}26-2{,}0=1{,}26\,\%
+\]
+\[
+\text{ERP}_{EU}=\frac{1}{14}-1{,}26=7{,}14-1{,}26=\mathbf{5{,}88\,\%}
+\]
+\[
+\text{ERP}_{EU}-\text{ERP}_{US}=5{,}88-2{,}78=\mathbf{3{,}1\text{ Pp.}}
+\]
+Je Risikoeinheit (Vola 18\,\% vs.\ 16\,\%): $0{,}33$ vs.\ $0{,}17$\\[6pt]
+{\scriptsize\color{accent2} Methodik: Realzins für Europa geschätzt (Bund $-$ EZB-Ziel), für die USA am Markt beobachtet (TIPS). Konsistenter wäre der 10J-EUR-Inflationsswap.\par}
+\column{0.44\linewidth}
+\infobox{\textbf{Interpretation}\\[3pt]
+Der Abschlag ist zum großen Teil Sektor-Mix (weniger Tech, mehr Energie und Financials) und muss sektorbereinigt geprüft werden.\\[3pt]
+$E/P\approx k$ gilt nur bei ROE $=k$ (Folie 4): Ein Teil der 3,1\,Pp.\ ist Qualitätsaufschlag für die höhere US-Eigenkapitalrendite.\\[3pt]
+Gegenargumente: Gewinnwachstum Europas 2026 stark energiegetrieben und soll sich deutlich verlangsamen; Energie- und Zinsrisiko höher.\\[3pt]
+Urteil: \textcolor{pos}{\textbf{Europa vs.\ USA leicht übergewichten}}, sektorneutral umsetzen.}
+\end{columns}
+\end{frame}
+
+% =============================================================
+\begin{frame}{Case Study: Scorecard und Positionierung (illustrativ)}
+\centering\small
+\begin{tabular}{@{}lccccc l@{}}
+\toprule
+View & Value & Carry & Trend & Makro & Score & Positionierung \\
+\midrule
+US-Aktien vs.\ TIPS & $-1{,}5$ & $-0{,}5$ & $-0{,}5$ & $-0{,}5$ & \textcolor{neg}{$-0{,}75$} & Aktien UW, TIPS OW \\
+HY vs.\ IG & $-1{,}0$ & $+0{,}5$ & $-1{,}5$ & $-0{,}5$ & \textcolor{neg}{$-0{,}63$} & HY UW, Qualität OW \\
+Europa vs.\ USA Aktien & $+1{,}5$ & $+0{,}5$ & $0{,}0$ & $-0{,}5$ & \textcolor{pos}{$+0{,}38$} & EU OW (sektorneutral) \\
+TIPS vs.\ Nominale & $+0{,}5$ & $0{,}0$ & $0{,}0$ & $+0{,}5$ & \textcolor{mid}{$+0{,}25$} & leicht TIPS \\
+\bottomrule
+\end{tabular}
+
+\vspace{0.8em}
+\raggedright
+\begin{itemize}
+\item Gleichgewichtung $w_k=\tfrac14$; Teil-Scores sind Experteneinschätzungen auf Skala $-2$ bis $+2$, keine geschätzten $z$-Scores
+\item Breakeven 2,26\,\% bei realem Zins 2,87\,\%; Auktion am 19.11.\ mit 2,90\,\% real, höchste 10J-TIPS-Auktion seit 2002: Inflationsschutz günstig, reale Rendite attraktiv. TIPS laufen auf CPI, der meist 0,3--0,4\,Pp.\ über dem PCE liegt: 2,26\,\% CPI entsprechen $\approx1{,}9\,\%$ PCE, also weniger als das Fed-Ziel
+\item Umsetzung: Futures für Aktien-Paare (S\&P 500 vs.\ STOXX 600, währungsgesichert), ETFs/Fonds für Credit und TIPS
+\item Review, wenn US-Gewinnrevisionen drehen oder HY-Spreads $>$ 400\,bp (dann Value-Signal positiv)
+\end{itemize}
+\end{frame}
+
+% =============================================================
+\begin{frame}{Fazit}
+\begin{itemize}
+\item \textbf{Gemeinsamer Maßstab}: reale, risikoadjustierte Überschussrendite je Anlageklasse aus Bausteinen (Yield, Wachstum, Roll, Ausfälle)
+\item \textbf{Mehrere Maße statt einem}: Forward-KGV und CAPE erzählen 2026 unterschiedliche Geschichten; der Widerspruch ist selbst eine Information
+\item \textbf{Bewertung ist Anker, kein Timer}: Trend, Carry und Makro-Regime bestimmen Zeitpunkt und Größe
+\item \textbf{Disziplin}: Scores, No-Trade-Band, TE-Budget und klare Review-Trigger
+\item \textbf{Case Study November 2026}: hohe reale Zinsen machen TIPS zur ernsthaften Konkurrenz für US-Aktien; HY-Prämie nach Ausfällen dünn, aber stark abhängig von der Ausfallannahme; Europa relativ günstig, aber sektorbedingt
+\end{itemize}
+\end{frame}
+
+% =============================================================
+\begin{frame}{Quellen}
+\tiny
+\begin{itemize}
+\item FactSet Insight (J.\ Butters), „Lowest Forward 12-Month P/E Ratio for the S\&P 500 in More Than 3 Years“, 9.11.2026 -- insight.factset.com
+\item CFA Institute Enterprising Investor, „Cape Fear and Why High Stock Market Valuations Don't Predict a Crash“, 18.11.2026 -- rpc.cfainstitute.org
+\item Tipswatch (D.\ Enna), „This week's 10-year TIPS auction has a ton of potential“, 15.11.2026, und „10-year TIPS auction gets real yield of 2.903\%“, 19.11.2026 -- tipswatch.com
+\item Trading Economics, „Bund Yields Edge Higher“, 9.11.2026 -- tradingeconomics.com
+\item InvestmentGrade.com, „Credit spreads“ (ICE BofA OAS per 9.11.2026) -- investmentgrade.com/credit-spreads
+\item Trefis, „Junk Bonds Have Split in Two. The Index Hides It“, 17.11.2026 -- trefis.com
+\item Fi-Desk, „Surging high-yield dispersion tests manager skill as IG stays calm“, Nov.\ 2026 -- fi-desk.com
+\item First Trust Factoid, 20.8.2026 (Moody's Baseline US-Ausfallrate Dez.\ 2026) -- ftportfolios.com
+\item MoneyWeek, „Time for optimism on European stocks“, 20.11.2026 -- moneyweek.com
+\item Methodik: Grinold \& Kroner (2002); Campbell \& Shiller (1988); Campbell \& Thompson (2008); Moskowitz, Ooi \& Pedersen (2012); Koijen, Moskowitz, Pedersen \& Vrugt (2018); Black \& Litterman (1992); Adrian, Crump \& Moench (2013); Kim \& Wright (2005); Merton (1974); Faber (2007); Roll (1992); Hodrick (1992); Stambaugh (1999); Boudoukh, Richardson \& Whitelaw (2008)
+\end{itemize}
+\vspace{0.5em}
+{\color{accent2}Annahmen (nicht aus Quellen): LGD 60\,\%, Spread-Duration (HY 3,5, IG 7), Volatilitäten (US-Aktien 16\,\%, Europa 18\,\%, HY 8\,\%, IG 4\,\%), IG-Ausfallrate 0,1\,\% p.\,a., HY-Ausfallrate 2,0\,\% als Sensitivität, 5\,\% Abschlag auf Konsensgewinne, CPI--PCE-Abstand 0,3--0,4\,Pp., Inflationserwartung Euroraum 2,0\,\%, Teil-Scores der Scorecard.}
+\end{frame}
+
+\end{document}

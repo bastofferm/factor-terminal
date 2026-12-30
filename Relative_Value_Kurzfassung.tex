@@ -1,0 +1,101 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+
+% ---------- look (wie Hauptdeck) ----------
+\definecolor{accent}{HTML}{163A5F}
+\definecolor{accent2}{HTML}{4E6E8E}
+\definecolor{tint}{HTML}{EEF2F6}
+\definecolor{ink}{HTML}{1A1A1A}
+\definecolor{pos}{HTML}{2E7D4F}
+\definecolor{neg}{HTML}{B03A2E}
+\definecolor{mid}{HTML}{8A6D1E}
+
+\usetheme{default}
+\setbeamertemplate{navigation symbols}{}
+\setbeamercolor{frametitle}{fg=accent}
+\setbeamercolor{normal text}{fg=ink}
+\setbeamercolor{structure}{fg=accent2}
+\setbeamerfont{frametitle}{size=\large,series=\bfseries}
+\setbeamertemplate{footline}{%
+  \hspace{1em}\color{accent2}\tiny Relative Value über Anlageklassen -- Kurzfassung \hfill \insertframenumber\hspace{1em}\vspace{0.6em}}
+\setbeamertemplate{frametitle}{\vspace{0.4em}\insertframetitle\par\vspace{-0.2em}{\color{accent}\rule{\linewidth}{0.6pt}}}
+\setbeamersize{text margin left=0.8cm, text margin right=0.8cm}
+
+\newcommand{\infobox}[1]{\colorbox{tint}{\parbox{\dimexpr\linewidth-2\fboxsep}{\footnotesize\raggedright #1}}}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\hd}[1]{\textcolor{accent}{\textbf{#1}}}
+
+\begin{document}
+\raggedright
+
+% =============================================================
+\begin{frame}{Methodik: erwartete reale Überschussrendite je Risikoeinheit}
+\footnotesize
+\textbf{Grundidee:} Alle Klassen in eine Währung übersetzen: erwartete reale Überschussrendite aus Bausteinen, normiert auf Risiko und Historie, paarweise verglichen. \textbf{Bewertung = Anker} (3--10 J), \textbf{Timing = Overlay} (1--12 M).
+
+\vspace{0.3em}
+{\scriptsize
+\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\linewidth}{@{}L{1.6cm}YL{2.6cm}@{}}
+\toprule
+\hd{Klasse} & \hd{Erwartete Rendite / Bewertung} & \hd{Carry} \\
+\midrule
+Aktien & $\mathbb{E}[R]\approx D/P-\Delta S+i+g+\Delta(P/E)/T$;\ \ $E/P\approx k$ (Gordon, ROE $=k$)\newline ERP $=E/P-y^{real}$,\ \ ECY $=1/\text{CAPE}-y^{real}$ & $D/P-r_f$ \\
+Staatsanleihen & $\mathbb{E}[R]\approx y+\text{RD}-D\,\Delta y+\tfrac12C\,\Delta y^2$;\ \ $y_n=$ Ø erwartete Leitzinsen $+\,\text{TP}_n$\newline Breakeven $=y^{nom}-y^{real}$ & $y-r_{kurz}+\text{RD}$;\ \ $\Delta y^*=\text{Carry}/D$ \\
+Credit & $s=\text{PD}\cdot\text{LGD}+\lambda+\ell$;\ \ $\mathbb{E}[R^{ex}]\approx s-\text{EL}-D_s\,\Delta s$\newline $\text{PD}^*=s/\text{LGD}$;\ \ Puffer $\Delta s^*=(s-\text{EL})/D_s$ & $s$ oder $s-\text{EL}$ (einheitlich) \\
+Rohstoffe & $R_F=\Delta S/S+\text{RY}+r_f$,\ \ $\text{RY}\approx\frac{F_1-F_2}{F_2}\cdot\frac{12}{m_2-m_1}$;\ \ Backwardation $\leftrightarrow$ knappe Lager & Roll Yield \\
+Währungen & $\mathbb{E}[R]\approx(i_{\text{long}}-i_{\text{fund}})+\kappa\,(q^*-q_t)$;\ \ PPP-Halbwertszeit 3--5 J. & $i_{\text{long}}-i_{\text{fund}}$ \\
+\bottomrule
+\end{tabularx}\par
+\textbf{Fallstricke:} real statt nominal (Fed-Modell) \textbullet\ Konsensgewinne zu optimistisch, CAPE träge \textbullet\ Regionen nur sektorbereinigt \textbullet\ Ausfallrate nach Emittenten $\neq$ Volumen \textbullet\ Merton: HY ist teils Aktie \textbullet\ FX-Carry mit Crash-Risiko\par}
+
+\vspace{0.15em}
+\begin{columns}[T]
+\column{0.495\linewidth}
+\infobox{\hd{Timing und Score}\\[1pt]
+Bewertung bestimmt die \emph{Höhe}, nicht den \emph{Zeitpunkt} ($R^2$: 10 J hoch, 1 J $\approx0$).\\[1pt]
+Trend $\text{sign}(r_{t-12,t-1})\cdot\sigma^{*}/\hat\sigma_t$, Filter $P>\text{SMA}_{10M}$; Carry-Rangfolge; Makro-Regime; Sentiment konträr.\\[1pt]
+$S_i=\sum_k w_k z_{i,k}$,\ \ $z=\text{clip}\big((x-\bar x)/s,\pm3\big)$}
+\column{0.495\linewidth}
+\infobox{\hd{Portfolio und Disziplin}\\[1pt]
+$\max_a a^\top(\mu_{BL}-\Pi)$ u.\,d.\,N.\ $\sqrt{a^\top\Sigma a}\le\text{TE}^{max}$, $\mathbf 1^\top a=0$ (nur View-Teil, sonst Beta-Drift).\\[1pt]
+Praxis: $a_i=\text{clip}(k\,S_i,\pm a^{max})$ über Futures/ETFs; No-Trade-Band $|\Delta S|>\delta$; Review-Trigger.}
+\end{columns}
+\end{frame}
+
+% =============================================================
+\begin{frame}{Case Study November 2026: Rechnung, Urteil, Lehren}
+\footnotesize
+{\scriptsize\color{accent2}\textbf{Daten (5.--20.11.2026):} S\&P 500 Fwd-KGV 17,7 (10J-Ø 19,1, 25J-Ø 16,4), CAPE 40,3 \ \textbullet\ \ STOXX 600 Fwd-KGV $\approx$14 \ \textbullet\ \ UST 10J 5,14\,\%, TIPS real 2,87\,\%, Breakeven 2,26\,\% \ \textbullet\ \ Bund 10J 3,26\,\% \ \textbullet\ \ OAS IG 91, HY 334, CCC 1.311\,bp \ \textbullet\ \ Moody's Spec-Grade-Ausfallprognose 3,7\,\%\par}
+
+\vspace{0.4em}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\linewidth}{@{}L{1.8cm}Yc L{2.3cm}@{}}
+\toprule
+\hd{View} & \hd{Kernrechnung} & \hd{Score} & \hd{Position} \\
+\midrule
+US-Aktien vs.\ TIPS & Forward: ERP $=5{,}65-2{,}87=\mathbf{2{,}78\,\%}$ (mit 5\,\% Gewinn-Abschlag 2,50\,\%). CAPE: ECY $=2{,}48-2{,}87=\mathbf{-0{,}39\,\%}$. Die Maße widersprechen sich; gegen TIPS kaum Prämie. & \textcolor{neg}{$-0{,}75$} & Aktien UW, TIPS OW \\
+HY vs.\ IG & $s-\text{EL}=334-222=\mathbf{112}$\,bp, Puffer nur 32\,bp; je Risikoeinheit HY 0,14, IG 0,21, Aktien 0,17. Bei PD 2\,\% statt 3,7\,\%: 214\,bp. Spreads +19\,\% in 3 Monaten. & \textcolor{neg}{$-0{,}63$} & HY UW, Qualität OW \\
+Europa vs.\ USA & KGV $14{,}0/17{,}7$: 21\,\% Abschlag; ERP $5{,}88-2{,}78=\mathbf{+3{,}1}$\,Pp. Großteils Sektor-Mix und höhere US-Eigenkapitalrendite. & \textcolor{pos}{$+0{,}38$} & EU OW, sektorneutral \\
+TIPS vs.\ Nominale & Breakeven 2,26\,\% CPI ($\approx$1,9\,\% PCE) unter Fed-Ziel; Realzins 2,87\,\%, Auktion 2,90\,\% (höchste seit 2002). & \textcolor{mid}{$+0{,}25$} & leicht TIPS \\
+\bottomrule
+\end{tabularx}
+{\scriptsize\color{accent2} Score $=$ Mittel der Teil-Scores Value, Carry, Trend, Makro (Experteneinschätzung, $-2$ bis $+2$). Illustrativ, keine Anlageberatung.\par}
+
+\vspace{0.3em}
+\infobox{\hd{Lehren}\ \
+\textbf{1}\,Gemeinsamer Maßstab: real, risikoadjustiert, aus Bausteinen. \
+\textbf{2}\,Mehrere Maße: Der Widerspruch Forward-KGV vs.\ CAPE ist selbst Information. \
+\textbf{3}\,Bewertung ist Anker; Trend, Carry und Makro bestimmen Zeitpunkt und Größe. \
+\textbf{4}\,Definitionen konsistent halten: real/nominal, Carry brutto/netto, Basis der Ausfallrate. \
+\textbf{5}\,Review, wenn US-Gewinnrevisionen drehen oder HY-OAS $>400$\,bp.}
+\end{frame}
+
+\end{document}
