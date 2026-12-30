@@ -1,0 +1,115 @@
+WEBVTT
+
+00:00:00.950 --> 00:00:03.114
+Welcome to Factor Terminal.
+
+00:00:03.114 --> 00:00:08.074
+A research environment for risk, expected returns and relative value.
+
+00:00:08.074 --> 00:00:11.772
+Every number you are about to see can be traced back to its source.
+
+00:00:13.694 --> 00:00:21.990
+The front page sums up where things stand: how fresh the data is, what the risk model covers, and which view is strongest right now.
+
+00:00:21.990 --> 00:00:25.766
+Below it are the sections, in the order the work happens.
+
+00:00:25.766 --> 00:00:29.022
+First the data, then risk, then returns.
+
+00:00:30.950 --> 00:00:32.658
+It all starts with data.
+
+00:00:32.658 --> 00:00:38.426
+One button refreshes the whole chain, from prices and yields to the finished factors.
+
+00:00:38.426 --> 00:00:45.418
+And when a source falls behind, it says so here, instead of quietly disappearing into the numbers.
+
+00:00:47.318 --> 00:00:56.265
+At the heart of it are forty daily factors in nine blocks: equities, rates, credit, currencies, commodities and more.
+
+00:00:56.265 --> 00:01:01.304
+Each one comes with its series, its rolling volatility and its distribution.
+
+00:01:01.304 --> 00:01:06.200
+And if you want to know how a factor is built, you simply open its formula.
+
+00:01:08.102 --> 00:01:11.581
+The raw data underneath is open to inspection too.
+
+00:01:11.581 --> 00:01:15.044
+That is how you tell a bad print from a real market crash.
+
+00:01:16.958 --> 00:01:19.330
+How do these factors move together?
+
+00:01:19.330 --> 00:01:27.129
+The covariance page shows their correlations, block by block, and makes visible which sources an investment's risk is made of.
+
+00:01:29.030 --> 00:01:33.446
+The Loadings Lab takes a single security apart, in this case Apple.
+
+00:01:33.446 --> 00:01:37.027
+Which version of the model fits is not left to gut feeling.
+
+00:01:37.027 --> 00:01:44.345
+An agent proposes candidates, code scores them, and the verdict is reached on data the search never used.
+
+00:01:46.262 --> 00:01:49.975
+Then comes the question that matters: was the forecast right?
+
+00:01:49.975 --> 00:01:53.999
+The Risk Lens sets predicted risk against what actually happened.
+
+00:01:53.999 --> 00:01:56.733
+Where the model passes, it says so.
+
+00:01:56.733 --> 00:01:59.715
+And where it misses, it says that too.
+
+00:02:01.622 --> 00:02:08.694
+The same goes for whole portfolios: the volatility to expect, and which blocks and which holdings carry the risk.
+
+00:02:10.598 --> 00:02:14.129
+The second major section looks ten years ahead.
+
+00:02:14.129 --> 00:02:23.309
+For twelve asset classes, the expected return is built from blocks you can observe today: income, growth, inflation and valuation.
+
+00:02:23.309 --> 00:02:26.863
+Not as a single number, but with an honest range around it.
+
+00:02:28.790 --> 00:02:32.907
+How well that method would have worked in the past is shown in the track record.
+
+00:02:32.907 --> 00:02:37.034
+The American data behind it reaches back into the nineteenth century.
+
+00:02:38.942 --> 00:02:41.900
+Relative value works on a shorter horizon.
+
+00:02:41.900 --> 00:02:50.494
+Nine pairs, such as European against American equities, are scored on value, carry, trend and the macro backdrop.
+
+00:02:50.494 --> 00:02:53.462
+What follows is a clear stance on each pair.
+
+00:02:53.462 --> 00:02:59.100
+If you like, an AI summarises the result, and its numbers are checked against the data.
+
+00:03:01.022 --> 00:03:13.680
+The macro page provides the backdrop: inflation, growth, financial conditions, interest rates and equity markets, for the United States, the euro area, Japan and emerging markets.
+
+00:03:13.680 --> 00:03:19.996
+Click a tile, and you see its history, its distribution, and where today's reading falls.
+
+00:03:21.902 --> 00:03:24.925
+Portfolio optimization is planned next.
+
+00:03:24.925 --> 00:03:29.782
+The code, the methodology and the documentation are public on GitHub.
+
+00:03:29.782 --> 00:03:32.685
+Take a look, and check the numbers for yourself.

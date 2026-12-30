@@ -1,0 +1,115 @@
+WEBVTT
+
+00:00:01.000 --> 00:00:04.064
+Willkommen beim Factor Terminal.
+
+00:00:04.064 --> 00:00:10.640
+Eine Forschungsumgebung für Risiko, erwartete Renditen und relative Bewertung.
+
+00:00:10.640 --> 00:00:16.824
+Jede Zahl, die Sie hier sehen, lässt sich bis zu ihrer Quelle zurückverfolgen.
+
+00:00:18.784 --> 00:00:29.895
+Die Startseite fasst den aktuellen Stand zusammen: wie frisch die Daten sind, was das Risikomodell umfasst, und welche Einschätzung gerade am stärksten ist.
+
+00:00:29.895 --> 00:00:35.911
+Darunter liegen die Bereiche, in der Reihenfolge, in der auch die Arbeit geschieht.
+
+00:00:35.911 --> 00:00:40.780
+Erst die Daten, dann das Risiko, dann die Renditen.
+
+00:00:42.736 --> 00:00:45.605
+Alles beginnt mit den Daten.
+
+00:00:45.605 --> 00:00:53.430
+Ein Knopfdruck aktualisiert die gesamte Kette, von den Kursen über die Zinsen bis zu den fertigen Faktoren.
+
+00:00:53.430 --> 00:01:00.058
+Und wenn eine Quelle stockt, steht das hier, statt still in den Zahlen zu verschwinden.
+
+00:01:02.032 --> 00:01:11.867
+Das Herzstück sind vierzig tägliche Faktoren in neun Blöcken: Aktien, Zinsen, Kredit, Währungen, Rohstoffe und mehr.
+
+00:01:11.867 --> 00:01:18.234
+Zu jedem gibt es die Zeitreihe, die rollierende Volatilität und die Verteilung.
+
+00:01:18.234 --> 00:01:24.497
+Und wer wissen will, wie ein Faktor gebaut ist, öffnet einfach seine Formel.
+
+00:01:26.464 --> 00:01:29.854
+Auch die Rohdaten darunter sind einsehbar.
+
+00:01:29.854 --> 00:01:35.257
+So lässt sich ein Datenfehler von einem echten Markteinbruch unterscheiden.
+
+00:01:37.216 --> 00:01:40.423
+Wie hängen diese Faktoren zusammen?
+
+00:01:40.423 --> 00:01:50.970
+Die Kovarianzseite zeigt ihre Korrelationen, Block für Block, und macht sichtbar, aus welchen Quellen sich das Risiko einer Anlage zusammensetzt.
+
+00:01:52.936 --> 00:01:58.240
+Im Loadings Lab wird ein einzelnes Wertpapier zerlegt, hier Apple.
+
+00:01:58.240 --> 00:02:03.487
+Welche Modellvariante passt, entscheidet nicht das Bauchgefühl.
+
+00:02:03.487 --> 00:02:12.810
+Ein Agent schlägt Kandidaten vor, der Code bewertet sie, und das Urteil fällt auf Daten, die bei der Suche nicht verwendet wurden.
+
+00:02:14.776 --> 00:02:19.259
+Dann kommt die entscheidende Frage: Stimmt die Prognose?
+
+00:02:19.259 --> 00:02:25.705
+Die Risk Lens stellt das vorhergesagte Risiko dem tatsächlich eingetretenen gegenüber.
+
+00:02:25.705 --> 00:02:29.246
+Wo das Modell besteht, steht es da.
+
+00:02:29.246 --> 00:02:32.306
+Und wo es danebenliegt, auch.
+
+00:02:34.264 --> 00:02:43.459
+Dasselbe gilt für ganze Portfolios: die erwartete Schwankung, und welche Blöcke und welche Positionen das Risiko tragen.
+
+00:02:45.376 --> 00:02:49.716
+Der zweite große Bereich blickt zehn Jahre voraus.
+
+00:02:49.716 --> 00:03:00.745
+Für zwölf Anlageklassen entsteht die erwartete Rendite aus beobachtbaren Bausteinen: laufender Ertrag, Wachstum, Inflation und Bewertung.
+
+00:03:00.745 --> 00:03:06.005
+Nicht als einzelne Zahl, sondern mit einer ehrlichen Bandbreite.
+
+00:03:07.960 --> 00:03:13.811
+Wie gut diese Methode früher funktioniert hätte, zeigt der Track Record.
+
+00:03:13.811 --> 00:03:19.657
+Die amerikanischen Daten dafür reichen bis ins neunzehnte Jahrhundert zurück.
+
+00:03:21.616 --> 00:03:25.253
+Kürzer gedacht wird bei Relative Value.
+
+00:03:25.253 --> 00:03:35.344
+Neun Paare, etwa europäische gegen amerikanische Aktien, werden nach Bewertung, Carry, Trend und Makroumfeld eingestuft.
+
+00:03:35.344 --> 00:03:39.250
+Daraus folgt eine klare Haltung für jedes Paar.
+
+00:03:39.250 --> 00:03:46.594
+Auf Wunsch fasst eine KI das Ergebnis zusammen, und ihre Zahlen werden gegen die Daten geprüft.
+
+00:03:48.568 --> 00:04:02.140
+Den Hintergrund liefert die Makroseite: Inflation, Wachstum, Finanzierungsbedingungen, Zinsen und Aktienmarkt, für die USA, den Euroraum, Japan und die Schwellenländer.
+
+00:04:02.140 --> 00:04:09.210
+Ein Klick auf eine Kachel zeigt den Verlauf, die Verteilung, und wo der heutige Wert darin liegt.
+
+00:04:11.176 --> 00:04:15.581
+Als Nächstes ist die Portfoliooptimierung geplant.
+
+00:04:15.581 --> 00:04:21.297
+Der Code, die Methodik und die Dokumentation sind öffentlich auf GitHub.
+
+00:04:21.297 --> 00:04:24.852
+Schauen Sie hinein, und rechnen Sie nach.

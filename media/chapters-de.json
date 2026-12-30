@@ -1,0 +1,86 @@
+[
+ {
+  "t": 0.0,
+  "key": "open",
+  "label": "",
+  "title": ""
+ },
+ {
+  "t": 17.8,
+  "key": "home",
+  "label": "Overview",
+  "title": "Der aktuelle Stand auf einen Blick"
+ },
+ {
+  "t": 41.7,
+  "key": "ops",
+  "label": "Operations",
+  "title": "Eine Kette, ein Knopfdruck"
+ },
+ {
+  "t": 61.0,
+  "key": "factors",
+  "label": "Factor Explorer",
+  "title": "Vierzig Faktoren, neun Blöcke"
+ },
+ {
+  "t": 85.5,
+  "key": "raw",
+  "label": "Raw Explorer",
+  "title": "Die Reihen vor dem Modell"
+ },
+ {
+  "t": 96.2,
+  "key": "matrix",
+  "label": "Covariance & PCA",
+  "title": "Wie die Faktoren zusammenhängen"
+ },
+ {
+  "t": 111.9,
+  "key": "loadings",
+  "label": "Loadings Lab",
+  "title": "Ein Agent schlägt vor, die Daten entscheiden"
+ },
+ {
+  "t": 133.8,
+  "key": "risk",
+  "label": "Risk Lens",
+  "title": "Prognose gegen Wirklichkeit"
+ },
+ {
+  "t": 153.3,
+  "key": "portfolio",
+  "label": "Risk Lens · Portfolio",
+  "title": "Vom Einzelwert zum Portfolio"
+ },
+ {
+  "t": 164.4,
+  "key": "returns",
+  "label": "Ten-Year Forecasts",
+  "title": "Zehn Jahre, Baustein für Baustein"
+ },
+ {
+  "t": 187.0,
+  "key": "track",
+  "label": "Track record",
+  "title": "Geprüft an langer Geschichte"
+ },
+ {
+  "t": 200.6,
+  "key": "relative",
+  "label": "Relative Value & Timing",
+  "title": "Neun Paare, vier Signale"
+ },
+ {
+  "t": 227.6,
+  "key": "macro",
+  "label": "Macro",
+  "title": "Das Umfeld, in dem alles gelesen wird"
+ },
+ {
+  "t": 250.2,
+  "key": "close",
+  "label": "",
+  "title": ""
+ }
+]

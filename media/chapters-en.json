@@ -1,0 +1,86 @@
+[
+ {
+  "t": 0.0,
+  "key": "open",
+  "label": "",
+  "title": ""
+ },
+ {
+  "t": 12.7,
+  "key": "home",
+  "label": "Overview",
+  "title": "Where things stand today"
+ },
+ {
+  "t": 30.0,
+  "key": "ops",
+  "label": "Operations",
+  "title": "One chain, one button"
+ },
+ {
+  "t": 46.4,
+  "key": "factors",
+  "label": "Factor Explorer",
+  "title": "Forty factors, nine blocks"
+ },
+ {
+  "t": 67.2,
+  "key": "raw",
+  "label": "Raw Explorer",
+  "title": "The series before the model"
+ },
+ {
+  "t": 76.0,
+  "key": "matrix",
+  "label": "Covariance & PCA",
+  "title": "How the factors move together"
+ },
+ {
+  "t": 88.1,
+  "key": "loadings",
+  "label": "Loadings Lab",
+  "title": "An agent proposes, the data decides"
+ },
+ {
+  "t": 105.3,
+  "key": "risk",
+  "label": "Risk Lens",
+  "title": "Forecast against outcome"
+ },
+ {
+  "t": 120.7,
+  "key": "portfolio",
+  "label": "Risk Lens · Portfolio",
+  "title": "From one security to a portfolio"
+ },
+ {
+  "t": 129.6,
+  "key": "returns",
+  "label": "Ten-Year Forecasts",
+  "title": "Ten years, block by block"
+ },
+ {
+  "t": 147.8,
+  "key": "track",
+  "label": "Track record",
+  "title": "Tested on a long history"
+ },
+ {
+  "t": 158.0,
+  "key": "relative",
+  "label": "Relative Value & Timing",
+  "title": "Nine pairs, four signals"
+ },
+ {
+  "t": 180.1,
+  "key": "macro",
+  "label": "Macro",
+  "title": "The backdrop to every view"
+ },
+ {
+  "t": 201.0,
+  "key": "close",
+  "label": "",
+  "title": ""
+ }
+]
